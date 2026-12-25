@@ -112,6 +112,51 @@ static HANDLE openToRead(const fs::path& io){
  }
 }
 #endif
+// A concurrent importer can already see the final VTF name while the
+// publishing MoveFileEx still holds delete access. An ifstream on Windows
+// denies that access. Share the rename here and during both passes over
+// large textures, and keep I/O failures distinct from bad header bytes.
+uint64_t readMaterialFile(const fs::path& path,std::span<unsigned char> buffer,
+                          const std::function<void(const unsigned char*,size_t)>& consume){
+ if(buffer.empty()||buffer.size()>(size_t(1)<<26))throw std::invalid_argument("Invalid texture read buffer size");
+ const auto io=ioPath(path);
+#ifdef _WIN32
+ const HANDLE file=openToRead(io);
+ if(file==INVALID_HANDLE_VALUE){
+  const auto error=GetLastError();
+  fileFailure("Cannot read "+utf8(path.wstring()),path,error);
+ }
+ struct Close {HANDLE file;~Close(){CloseHandle(file);}} close{file};
+ LARGE_INTEGER length{};
+ if(!GetFileSizeEx(file,&length)||length.QuadPart<0)
+  importFail("io.read","Cannot determine texture size",{{"path",utf8(path.wstring())}});
+ const auto size=static_cast<uint64_t>(length.QuadPart);
+#else
+ std::ifstream in(io,std::ios::binary|std::ios::ate);
+ if(!in)fileFailure("Cannot read "+utf8(path.wstring()),path,openError(io,false));
+ const auto length=in.tellg();
+ if(length<0||!in.seekg(0))importFail("io.read","Cannot determine texture size",{{"path",utf8(path.wstring())}});
+ const auto size=static_cast<uint64_t>(length);
+#endif
+ uint64_t left=consume?size:std::min<uint64_t>(size,buffer.size());
+ while(left){
+  const auto count=static_cast<size_t>(std::min<uint64_t>(left,buffer.size()));
+#ifdef _WIN32
+  DWORD got=0;
+  if(!ReadFile(file,buffer.data(),static_cast<DWORD>(count),&got,nullptr)){
+   const auto error=GetLastError();
+   fileFailure("Cannot read "+utf8(path.wstring()),path,error);
+  }
+  if(got!=count)
+#else
+  if(!in.read(reinterpret_cast<char*>(buffer.data()),std::streamsize(count)))
+#endif
+   importFail("io.device","Incomplete texture read",{{"path",utf8(path.wstring())}});
+  if(consume)consume(buffer.data(),count);
+  left-=count;
+ }
+ return size;
+}
 Bytes readFile(const fs::path& path){
  auto io=ioPath(path);auto name=utf8(path.wstring());
  auto cut=[&](uint64_t read,uint64_t size){importFail("io.device","Incomplete file read",{{"path",name},{"read",int64_t(read)},{"size",size},{"why","reading stopped after "+thousands(read)+" of "+thousands(size)+" bytes (the drive may have been disconnected)"}});};
@@ -322,8 +367,8 @@ static std::string normalizeTexture(const Bytes& bytes,const std::string& name,c
 }
 // The size in a cached PNG's header (stb_image_write writes IHDR first), without decoding it.
 static bool pngSize(const fs::path& path,int& width,int& height){
- std::ifstream in(ioPath(path),std::ios::binary);unsigned char h[24]{};
- if(!in.read(reinterpret_cast<char*>(h),24)||std::memcmp(h,"\x89PNG\r\n\x1a\n",8)||std::memcmp(h+12,"IHDR",4))return false;
+ unsigned char h[24]{};
+ if(readMaterialFile(path,h)<sizeof(h)||std::memcmp(h,"\x89PNG\r\n\x1a\n",8)||std::memcmp(h+12,"IHDR",4))return false;
  auto be=[&](int at){return uint32_t(h[at])<<24|uint32_t(h[at+1])<<16|uint32_t(h[at+2])<<8|uint32_t(h[at+3]);};
  uint32_t w=be(16),v=be(20);if(!w||!v||w>INT_MAX||v>INT_MAX)return false;width=int(w);height=int(v);return true;
 }
@@ -395,11 +440,11 @@ void prepareSourceMaterials(const fs::path& cache,const std::string& id,const Js
    }
    std::string path="materials/"+texturePath+".vtf";
    if(!files.contains(path)){
-    std::ifstream in(ioPath(derivative),std::ios::binary);unsigned char header[80]{};std::error_code ec;auto size=fs::file_size(ioPath(derivative),ec);
+    unsigned char header[80]{};const auto size=readMaterialFile(derivative,header);
     auto damaged=[&]{importFail("texture.derivative","The cached Source texture of "+placeText(at)+" is damaged ("+base.substr(0,16)+".vtf); delete it and import again",{{"where",Json::array({at})},{"texture",base},{"path",utf8(derivative.wstring())}});};
-    if(!in||!in.read(reinterpret_cast<char*>(header),80)||ec||std::memcmp(header,"VTF\0",4)!=0)damaged();
+    if(size<sizeof(header)||std::memcmp(header,"VTF\0",4)!=0)damaged();
     uint16_t width=0,height=0;std::memcpy(&width,header+16,2);std::memcpy(&height,header+18,2);uint64_t count=uint64_t(width)*height*4;
-    if(!width||!height||count>size-80)damaged();
+    if(!width||!height||count>size-sizeof(header))damaged();
     files[path].file=derivative;
    }
   }

@@ -64,7 +64,32 @@ int main(){
   // Files named by their content are made by several at once, and the first one stays: the game may have it open.
   {fs::remove(cache/"assets"/id/"materials-v5.gma");for(auto& f:fs::directory_iterator(cache/"textures"))if(f.path().extension()==".vtf")fs::remove(f.path());
    report(together(4,[&](int n){prepareSourceMaterials(cache,n%2?id:other);prepareSourceMaterials(cache,id);}),"the Source materials made by four threads");
-   const auto archive=cache/"assets"/id/"materials-v5.gma";const auto made=readFile(archive);auto once=root/"once.bin";writeAtomic(once,made,Commit::Once);const auto time=fs::last_write_time(once);std::this_thread::sleep_for(30ms);
+   const auto archive=cache/"assets"/id/"materials-v5.gma";const auto made=readFile(archive);
+#ifdef _WIN32
+   // A file becomes visible before the rename handle from a concurrent
+   // publisher closes. Model that window without modifying the VTF.
+   const auto textures=readJson(cache/"assets"/id/"manifest.json").at("textures");
+   const auto path=cache/"textures"/(textures.at(0).at("base").get<std::string>()+".vtf");
+   auto publish=CreateFileW(ioPath(path).c_str(),DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+   check(publish!=INVALID_HANDLE_VALUE,"the fixture holds a rename handle to the first material");
+   fs::remove(archive);
+   auto shared=failure([&]{prepareSourceMaterials(cache,id);});
+   if(publish!=INVALID_HANDLE_VALUE)CloseHandle(publish);
+   report(shared,"the VTF header and both archive passes share a rename in progress");
+   if(shared.empty())check(readFile(archive)==made,"the archive stays byte-identical during publication");
+   // An exclusive lock is an I/O problem. A valid texture should never
+   // be reported as damaged solely because it could not be opened.
+   fs::remove(archive);
+   auto lock=CreateFileW(ioPath(path).c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+   check(lock!=INVALID_HANDLE_VALUE,"the fixture exclusively locks the texture");
+   std::string code;
+   try{prepareSourceMaterials(cache,id);}catch(const ImportError& e){code=e.code;}
+   if(lock!=INVALID_HANDLE_VALUE)CloseHandle(lock);
+   check(code=="io.locked"&&!fs::exists(archive),"a locked texture is busy, not corrupt, and publishes no archive");
+   prepareSourceMaterials(cache,id);
+   check(readFile(archive)==made,"an unlocked texture succeeds without reimport");
+#endif
+   auto once=root/"once.bin";writeAtomic(once,made,Commit::Once);const auto time=fs::last_write_time(once);std::this_thread::sleep_for(30ms);
    writeAtomic(once,Bytes(3,7),Commit::Once);check(readFile(once)==made&&fs::last_write_time(once)==time,"what is written once stays");
    size_t left=0;for(auto& f:fs::recursive_directory_iterator(cache))left+=f.path().filename().string().find(".tmp.")!=std::string::npos;check(left==0,"nothing half written is left behind");}
   {auto model=loadAsset(cache,import("tests/fixtures/native-cloth21.pmx"));auto rig=fitRig(*model,Json::object());const auto folder=cache/"rigs"/rig.key;

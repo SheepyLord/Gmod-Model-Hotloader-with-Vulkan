@@ -1,4 +1,5 @@
 #include "rig.hpp"
+#include "assets.hpp"
 #include "sharing.hpp"
 #include "physics_profile.hpp"
 #include "rig_animation.hpp"
@@ -499,9 +500,11 @@ void writeGma(const fs::path& path,const std::map<std::string,GmaEntry>& files,c
  uint64_t total=0,done=0;
  if(progress)for(auto& [name,entry]:files)if(!entry.file.empty()){std::error_code ec;auto n=fs::file_size(ioPath(entry.file),ec);if(!ec)total+=2*n;}
  auto stream=[&](const fs::path& file,const std::function<void(const unsigned char*,size_t)>& use){
-  std::ifstream in(ioPath(file),std::ios::binary);if(!in)throw std::runtime_error("Cannot read "+utf8(file.wstring()));uint64_t size=0;
-  while(in.read(reinterpret_cast<char*>(buffer.data()),std::streamsize(buffer.size()))||in.gcount()>0){auto n=size_t(in.gcount());use(buffer.data(),n);size+=n;if(progress){done+=n;progress(std::min(done,total),total);}}
-  if(in.bad())throw std::runtime_error("Cannot read "+utf8(file.wstring()));return size;};
+  return readMaterialFile(file,buffer,[&](const unsigned char* bytes,size_t n){
+   use(bytes,n);
+   if(progress){done+=n;progress(std::min(done,total),total);}
+  });
+ };
  std::vector<GmaItem> items;
  for(auto& [name,entry]:files){
   if(entry.file.empty()){items.push_back({name,entry.data.size(),crc(entry.data)});continue;}

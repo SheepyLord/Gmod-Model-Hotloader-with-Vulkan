@@ -16,6 +16,10 @@
 
 ## Local checks
 
+The [first distribution build](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/actions/runs/51860638978) caught a Windows race while four workers generated Source materials. A new texture name can become visible before the publishing rename has released its handle. Holding that handle open reproduced the false damage warning on the same valid VTF. PNG and VTF headers and both archive passes now use a reader that permits the rename, reads the size from the same handle and reports actual I/O failures separately. The regression test also covers an exclusive lock, a retry after the lock is released and exact archive bytes.
+
+An additional start on a clean public game copy with an empty cache loaded the sample. A second start brought a ragdoll to life, returned it to rest and used Mesh Separator to detach and place 73 selected triangles as a static prop. The standalone GMA test checked 40 voices and all 5,856 recordings. A separate LuaJIT test opened and closed the Linux solver in four successive Lua states.
+
 | Check | Result |
 | --- | --- |
 | Windows x64 Release | 53 of 53 CTest checks, standalone validation and installer fixture passed |

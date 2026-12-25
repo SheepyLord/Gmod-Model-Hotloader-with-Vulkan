@@ -5,6 +5,11 @@
 #include "runtime.hpp"
 #include <map>
 namespace mmd {
+// Read a cached texture using a single open handle. Return that handle's length. Without
+// a consumer, read just the prefix that fits in the buffer (header check).
+// With one, pass every block to it (GMA checksum and copy).
+uint64_t readMaterialFile(const fs::path&,std::span<unsigned char>,
+                          const std::function<void(const unsigned char*,size_t)>& consume={});
 struct CharacterConversion {
  Bytes pmx;                             // PMX 2.0, UTF-8 text, 4-byte indices
  std::map<std::string,Bytes> textures;  // PMX texture path -> encoded image
