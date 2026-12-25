@@ -74,7 +74,7 @@ if SET_SOFT then function NATIVE.SetSoftAlpha(on) SOFT_CALLS[#SOFT_CALLS+1]=on e
 function NATIVE.RenderStats() return {fixedFunctionRemix=REMIX} end
 function NATIVE.SetInstanceMaterials(instance,names) BINDINGS[#BINDINGS+1]=names return true end
 function NATIVE.DrawInstance(instance,translucent,depth,overrides) DRAWS[#DRAWS+1]={translucent=translucent,depth=depth,overrides=overrides} end
-mmdhl={native=NATIVE,assets={asset=INFO},Decode=function(v) return v end,
+mmdhl={InCache=function(path) return file.Exists('mmd_hotloader/'..path,'DATA') end,native=NATIVE,assets={asset=INFO},Decode=function(v) return v end,
  L=function(key,vars) return key..':'..(vars and vars.path or '') end,
  GetAsset=function() return 'asset' end, GetInstance=function(ent) return ent.MMDHLClientInstance end,
  IsMMD=function() return true end, PresentationSuppressed=function() return false end,

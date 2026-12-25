@@ -28,11 +28,11 @@ their native-release.json record (release, build, sizes and SHA-256) is added to
 native_policy.lua, External Models shows a warning that it does not know them.
 """
 import argparse, hashlib, json, os, pathlib, re, shutil, zipfile
-from native_manifest import PLATFORM_FILES, linux_renderer_files
+from native_manifest import PLATFORM_FILES, active_file, linux_renderer_files
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-NATIVE = ('gmcl_mmdhl_win64.dll', 'gmsv_mmdhl_win64.dll', 'mmdhl_runtime_win64.dll', 'mmdhl_worker.exe', 'lib_coacd.dll')
-RUNTIME = 'mmdhl_runtime_win64.dll'
+NATIVE = tuple(PLATFORM_FILES['win64'].values())
+RUNTIME = PLATFORM_FILES['win64']['runtime']
 # DXVK's own license and those of the subprojects linked into d3d9.dll.
 DXVK_LICENSES = {'dxvk.txt': 'LICENSE', 'dxbc-spirv.txt': 'subprojects/dxbc-spirv/LICENSE', 'libdisplay-info.txt': 'subprojects/libdisplay-info/LICENSE'}
 # Project notices beside the dependency notices in licenses/ (THIRD_PARTY.md lists them).
@@ -52,8 +52,7 @@ Newer releases: {repository}/releases
 Source code: {repository}
 '''
 STEPS = '''
-1. Close Garry's Mod. It must be on the 64-bit branch (Steam > Garry's Mod >
-   Properties > Betas > x86-64).
+1. Close Garry's Mod. Use the default 64-bit game or the x86-64 beta.
 2. Copy the GarrysMod folder in this archive onto your Garry's Mod folder, for
    example C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod, and
    replace existing files. Its contents go into the game folder itself (the one
@@ -61,11 +60,16 @@ STEPS = '''
    It adds:
    - garrysmod\\lua\\bin: native modules, import worker, runtime and CoACD
    - garrysmod\\shaders\\fxc: character model shaders
-   - bin\\win64\\{runtime}: runtime loaded by the game{renderer_line}
+   - {runtime}: runtime beside the main game and dedicated server
+   - bin\\win64\\{runtime}: runtime beside the x86-64 beta{renderer_line}
    - bin\\win64\\LICENSES{dxvk_licenses}: license notices of Model Hotloader
      and the libraries built into these files
-   Check: <Garry's Mod folder>\\bin\\win64\\{runtime} must exist afterwards.
-3. Start Garry's Mod and open Q > External Models. Missing or mismatched files
+   Check that {runtime} is beside gmod_win64.exe and in bin\\win64.
+3. If you also use the Workshop RTX Remix package, its Model Hotloader takes
+   over on RTX starts. Keep this add-on subscribed and these files installed.
+   Restart without RTX to return to this copy. Choose -opengl-remix when
+   another renderer owns d3d9.dll.
+4. Start Garry's Mod and open Q > External Models. Missing or mismatched files
    are reported there with repair instructions.{renderer_check}
    Files the Workshop addon does not know yet (a test build, a release newer
    than the addon) still run, with a warning there.
@@ -119,7 +123,11 @@ LINUX_STEPS = '''
    - garrysmod/lua/bin/LICENSES: license notices of Model Hotloader and the
      libraries built into these files
    Check: <Garry's Mod folder>/garrysmod/lua/bin/{runtime} must exist afterwards.
-3. Start Garry's Mod and open Q > External Models. Missing or mismatched files
+3. If you also use the Workshop RTX Remix package, its Model Hotloader takes
+   over on RTX starts. Keep this add-on subscribed and these files installed.
+   Restart without RTX to return to this copy. Choose -opengl-remix when
+   another renderer owns d3d9.dll.
+4. Start Garry's Mod and open Q > External Models. Missing or mismatched files
    are reported there with repair instructions.{renderer_check}
    Files the Workshop addon does not know yet (a test build, a release newer
    than the addon) still run, with a warning there.
@@ -195,6 +203,9 @@ def stage_linux(output, name, release, native_dir, renderer=None, dxvk=ROOT/'ven
         shutil.copyfile(shader, shaders/shader.name)
     notices = lua_bin/'LICENSES'
     notices.mkdir()
+    if 'active' in release['files']:
+        for notice in ('nldelirium-LICENSE.txt', 'nldelirium-NOTICE.txt'):
+            shutil.copyfile(ROOT/'active'/notice, notices/notice)
     for notice, relative in PROJECT_NOTICES.items():
         shutil.copyfile(ROOT/relative, notices/notice)
     for notice in sorted((ROOT/'licenses').glob('*.txt')):
@@ -244,13 +255,12 @@ def stage(output, name, release, native_dir, renderer=None, dxvk=ROOT/'vendor/dx
     game = folder/'GarrysMod'
     lua_bin = game/'garrysmod/lua/bin'
     lua_bin.mkdir(parents=True)
-    for native in NATIVE:
+    for native in (entry['name'] for entry in release['files'].values()):
         shutil.copyfile(native_dir/native, lua_bin/native)
-    shutil.copyfile(native_dir/'native-release.json', lua_bin/'mmdhl-native-release.json')
-    # The game loads the runtime from bin/win64: beside bin/win64/gmod.exe on the
-    # x86-64 branch, and from the engine folder for the main branch's gmod_win64.exe.
-    # Dedicated servers' srcds_win64.exe searches bin/win64 after its own folder,
-    # and the installation check accepts either place.
+    shutil.copyfile(native_dir/'native-release.json', lua_bin/'mmdhl-vanilla-release.json')
+    # The main game and srcds load their dependencies from the game root.
+    # The x86-64 beta's executable is under bin/win64, the worker's in lua/bin.
+    shutil.copyfile(native_dir/RUNTIME, game/RUNTIME)
     (game/'bin/win64').mkdir(parents=True)
     shutil.copyfile(native_dir/RUNTIME, game/'bin/win64'/RUNTIME)
     shaders = game/'garrysmod/shaders/fxc'
@@ -266,6 +276,9 @@ def stage(output, name, release, native_dir, renderer=None, dxvk=ROOT/'vendor/dx
     # Notices ride with the files they cover; the game loads nothing from them.
     notices = game/'bin/win64/LICENSES'
     notices.mkdir()
+    if 'active' in release['files']:
+        for notice in ('nldelirium-LICENSE.txt', 'nldelirium-NOTICE.txt'):
+            shutil.copyfile(ROOT/'active'/notice, notices/notice)
     for notice, relative in PROJECT_NOTICES.items():
         shutil.copyfile(ROOT/relative, notices/notice)
     for notice in sorted((ROOT/'licenses').glob('*.txt')):
@@ -296,10 +309,12 @@ def main():
     platform = release.get('platform', 'win64')
     if platform not in PLATFORM_FILES:
         raise ValueError(f'Unknown platform in native-release.json: {platform}')
-    expected = NATIVE if platform == 'win64' else tuple(PLATFORM_FILES[platform].values())
+    expected = dict(PLATFORM_FILES[platform])
+    if 'active' in release['files']:
+        expected['active'] = active_file(platform)
+    if {key: f['name'] for key, f in release['files'].items()} != expected:
+        raise ValueError('native-release.json must list exactly: ' + ', '.join(expected.values()))
     files = {entry['name']: entry for entry in release['files'].values()}
-    if sorted(files) != sorted(expected):
-        raise ValueError('native-release.json must list exactly: ' + ', '.join(expected))
     if args.renderer and args.renderer.is_dir() != (platform != 'win64'):
         p.error('The Windows renderer is d3d9.dll; the Linux one is its build folder (build-dxvk-linux64)')
     dxvk_source = args.dxvk_source or ROOT/('vendor/dxvk' if platform == 'win64' else 'vendor/dxvk-native')

@@ -74,8 +74,8 @@ try {
         $source = $scratch
     }
     # Every package of one run carries the same record.
-    $records = @(Get-ChildItem -LiteralPath $source -Recurse -File -Filter 'mmdhl-native-release.json')
-    if ($records.Count -lt 1) { throw 'The artifacts contain no mmdhl-native-release.json' }
+    $records = @(Get-ChildItem -LiteralPath $source -Recurse -File -Filter 'mmdhl-vanilla-release.json')
+    if ($records.Count -lt 1) { throw 'The artifacts contain no mmdhl-vanilla-release.json' }
     $texts = @($records | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 10 -Compress } | Select-Object -Unique)
     if ($texts.Count -ne 1) { throw "The artifacts carry $($texts.Count) different release records" }
     $record = $texts[0] | ConvertFrom-Json
@@ -90,6 +90,7 @@ try {
         foreach ($property in $record.files.PSObject.Properties) {
             if (-not (Test-Shipped (Join-Path $bin $property.Value.name) $property.Value)) { throw "$($item.FullName): the package does not contain the $($property.Name) file its record lists" }
         }
+        if (-not (Test-Shipped (Join-Path $game $record.files.runtime.name) $record.files.runtime)) { throw "$($item.FullName): the package does not contain the game runtime in the root" }
         if (-not (Test-Shipped (Join-Path $game "bin\win64\$($record.files.runtime.name)") $record.files.runtime)) { throw "$($item.FullName): the package does not contain the game runtime its record lists" }
     }
     # A shipped renderer must be the one the record names, and a recorded one must ship.
@@ -103,7 +104,8 @@ try {
 }
 
 # The record must describe all five native files of one build.
-$names = @{ client = 'gmcl_mmdhl_win64.dll'; server = 'gmsv_mmdhl_win64.dll'; runtime = 'mmdhl_runtime_win64.dll'; worker = 'mmdhl_worker.exe'; coacd = 'lib_coacd.dll' }
+$names = @{ client = 'gmcl_mmdhl_vanilla_win64.dll'; server = 'gmsv_mmdhl_vanilla_win64.dll'; runtime = 'mmdhl_vanilla_runtime_win64.dll'; worker = 'mmdhl_vanilla_worker.exe'; coacd = 'mmdhl_vanilla_coacd.dll' }
+if ($record.files.active) { $names.active = 'gmsv_mmdhl_active_win64.dll' }
 if (-not $record.release -or -not $record.build -or $record.platform -ne 'win64' -or $record.installApi -ne 1) { throw 'The artifact record is not a native release record' }
 foreach ($key in $names.Keys) {
     $file = $record.files.$key

@@ -28,7 +28,7 @@ constexpr size_t CollisionSetShouldCollide=2;
 constexpr size_t EnvironmentObjectList=47+Dtor;
 // IPhysicsCollision (VPhysicsCollision007) at the x86-64 layout.
 constexpr size_t CollisionConvexFromPolyhedron=8+Dtor,CollisionConvertConvex=14+Dtor,CollisionDestroy=16+Dtor,CollisionSize=17+Dtor,CollisionWrite=18+Dtor,
- CollisionDebugMesh=41+Dtor,CollisionDestroyDebugMesh=42+Dtor,CollisionQueryModel=43+Dtor,CollisionDestroyQueryModel=44+Dtor;
+ CollisionBoxToCollide=29+Dtor,CollisionDebugMesh=41+Dtor,CollisionDestroyDebugMesh=42+Dtor,CollisionQueryModel=43+Dtor,CollisionDestroyQueryModel=44+Dtor;
 // The older layout's missing VPhysicsKeyParserCreate(vcollide_t*): MSVC lists the overload
 // pair in reverse (it is slot 38), GCC in declaration order (slot 40 after the const char* one).
 #ifdef _WIN32

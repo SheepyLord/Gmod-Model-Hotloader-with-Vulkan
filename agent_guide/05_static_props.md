@@ -1,5 +1,7 @@
 # 05 — Static props: import, bundle cache, Lua meshes, VPhysics
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Audience: AI agents changing the static-prop path. Verified against `main` @ `9e02a27` (2.3.0).
 Code wins over `docs/STATIC_PROPS*.md`; contradictions at the end. "(unverified)" = not checked.
 
@@ -198,7 +200,7 @@ thread) · `PropCatalog` (headers only). Client: `PropDelete`; `module.cpp` `Bro
 | `.blend` raw and inflated | 3 GiB |
 | Hulls | 1–16, 4–64 points, closed, convex, volume >0, radius ≤32768 |
 | Prop scale / import scale | 0.01–100 (UI 0.05–20), scaled extent ≤32768 / (0,10000] |
-| Server convars (archive; default/max) | `mmdhl_prop_max_{package_mb 256/2048, expanded_mb 1024/4096, texture_dimension 4096/16384, materials 128/128}` via `P.InLimits` |
+| Server convars (archive + replicated, server_settings.lua; default/max) | `mmdhl_prop_max_{package_mb 256/2048, expanded_mb 1024/4096, texture_dimension 4096/16384, materials 128/128}` via `P.InLimits`; changed in the spawn menu (Utilities → Admin → External Models, Physics & Performance tab) through `mmdhl_server_setting` |
 | Rate limits | 1 pending spawn (client timeout 75 s / 600 s awaiting approval), tool 0.3 s, resize 0.25 s, attach 0.2 s |
 
 ## 5. Where to change X

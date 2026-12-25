@@ -2,9 +2,9 @@
 local L=mmdhl.L
 function mmdhl.OpenEntityEditor(ent)
  if not mmdhl.IsMMD(ent) then return end
- local id=mmdhl.GetAsset(ent) local entry=mmdhl.library.entries[id]
+ local id=mmdhl.GetAsset(ent) local entry=mmdhl.library.Row(id)
  local names=mmdhl.names
- local frame=vgui.Create('DFrame') frame:SetTitle(L('editor.title',{name=entry and (names and names.EntryName('character',entry) or entry.name) or id:sub(1,12)})) frame:SetSize(620,math.min(860,ScrH()-100)) frame:Center() frame:MakePopup()
+ local frame=vgui.Create('DFrame') frame:SetTitle(L('editor.title',{name=entry and (names and names.EntryLabel('character',entry) or entry.name) or id:sub(1,12)})) frame:SetSize(620,math.min(860,ScrH()-100)) frame:Center() frame:MakePopup()
  local scroll=frame:Add('DScrollPanel') scroll:Dock(FILL)
  local function action(text,fn)
   local b=scroll:Add('DButton') b:Dock(TOP) b:DockMargin(4,4,4,0) b:SetTall(32) b:SetText(text) b.DoClick=fn return b

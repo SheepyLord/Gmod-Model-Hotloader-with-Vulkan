@@ -27,6 +27,7 @@ client = LuaRuntime(unpack_returned_tuples=True)
 client.execute(r'''
 CLIENT=true SERVER=false
 mmdhl={library={},spawnRequests={}}
+GetConVar=function() return nil end
 mmdhl.serverInstallation={schema=1,realm='server',features={core=false,physics=false},issues={{code='missing',component='runtime',message='x',feature='core'}}}
 SENT={} NOTIFIED={}
 net={Start=function(name) SENT[#SENT+1]={name=name,values={}} end,WriteString=function(v) table.insert(SENT[#SENT].values,v) end,
@@ -60,6 +61,9 @@ assert(#SENT==2 and SENT[2].values[1]=='remove' and SENT[2].values[3]==42 and SE
 ''')
 
 policy = lua_policy(root / 'addon/lua/mmdhl/native_policy.lua')
+# This server fixture deliberately uses the historical filenames and 2.3
+# wire replies. test_standalone covers the two current Windows layouts.
+policy['recommended'] = '2.3.0'
 
 
 def dedicated():

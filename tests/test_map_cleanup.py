@@ -48,11 +48,16 @@ ID=string.rep('a',64)
 server = LuaRuntime(unpack_returned_tuples=True)
 server.execute(common + r'''
 mmdhl={} include=function() end cleanup={Register=function() end}
+game={SinglePlayer=function() return false end}
+mmdhl.pictures={Ready=function() return true end,Ask=function() return function() return true end end}
+ErrorNoHalt=error
+mmdhl.ReadyCarrier=function() end
+mmdhl.DecodeRig=function(r) return r end
 gamemode={Call=function() return true end}
 GetConVar=function() return {GetBool=function() return true end} end
 LOADED={} FIT_READY=false CREATED=0 CLEARED=0
 mmdhl.native={RequestAsset=function() return true end,AssetInfo=function(id) return LOADED[id] and {name='A'} or nil end,
- RequestCarrierFit=function() return FIT_READY end,Clear=function() CLEARED=CLEARED+1 end}
+ PrepareCarrier=function() return {} end,RequestCarrierFit=function() return FIT_READY end,Clear=function() CLEARED=CLEARED+1 end}
 mmdhl.Decode=function(v,err) return v,err end
 mmdhl.FeatureAvailable=function() return true end
 mmdhl.WithSpawnDefaults=function(_,o) return table.Copy(o or {}) end
@@ -60,7 +65,7 @@ mmdhl.FacingPlayerAngles=function() return Angle() end
 mmdhl.CanUseAsset=function() return true end
 mmdhl.ActorOptions=function(o) return o end
 mmdhl.NPCWeapon=function() return 'none' end mmdhl.CleanBodygroups=function(v) return v end mmdhl.ValidSecondaryBackend=function() return 'cpu_mt_v2' end mmdhl.ValidCollisionFlags=function(v) return tonumber(v) end mmdhl.CollideDefault=6
-mmdhl.SpawnNative=function(p,id,options,done) CREATED=CREATED+1 local ent={EntIndex=function() return 42 end} done(ent) return ent end
+mmdhl.SpawnNative=function(p,id,options,done) CREATED=CREATED+1 local ent={EntIndex=function() return 42 end,IsPlayer=function() return false end,SetNW2Float=function() end} done(ent) return ent end
 ''')
 attach(server)
 server.execute((root / 'addon/lua/mmdhl/server.lua').read_text(encoding='utf-8'))
@@ -123,7 +128,8 @@ assert(state=='error' and message==cancelled and CREATED==0 and UNDO==nil and no
 place(p) LOADS[2]({name='Chair'})
 assert(status()=='ready' and CREATED==1 and UNDO==1 and not p.MMDHLPropPending)
 -- An attachment to a player (players survive cleanups) is cancelled too.
-local target={} function target:IsWorld() return false end function target:IsPlayer() return true end function target:GetBoneCount() return 10 end
+P.AttachReach=256
+local target={} function target:NearestPoint() return {DistToSqr=function() return 16 end} end function target:IsWorld() return false end function target:IsPlayer() return true end function target:GetBoneCount() return 10 end
 function target:WorldSpaceCenter() return Vector() end
 receive('mmdhl_prop_attach',p,'attach',target,nil,ID,0,Vector(1,0,0),Angle(),1)
 mmdhl.cleanupGeneration=mmdhl.cleanupGeneration+1 LOADS[3]({name='Chair'})

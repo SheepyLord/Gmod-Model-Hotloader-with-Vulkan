@@ -1,5 +1,7 @@
 # 06 — Lua addon: load order, realms, modules, networking, i18n, tests
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Audience: AI agents changing `addon/`. Verified against `main` @ `9e02a27` (the Lua for native
 2.3.0). Code wins over `docs/`; contradictions are listed in §14. "(unverified)" means not
 checked.
@@ -50,7 +52,7 @@ flowchart TD
   G -->|false| H["debug.lua, return"]
   G -->|true, mmdhl.native is a guarded proxy| J["SV: server, compat / CL: client, library, ui, entity_editor, bodygroups"]
   J --> K["carrier (CL: native_render), materials, actors, sharing, scene_sharing,<br/>props/shared+collision, SV props/server, CL props/*, first_person"]
-  K --> M["secondary_backend, secondary_collision, settings, CL: instances, client_ragdolls,<br/>player_copies, performance, physics_reset, CL: physics_settings, physics_lod"]
+  K --> M["secondary_backend, secondary_collision, settings, server_settings, CL: instances, client_ragdolls,<br/>player_copies, performance, physics_reset, CL: physics_settings, physics_lod, secondary_water"]
   M --> N["faceposer, native_tools, persistence, collision_editor, physics_editor<br/>(profile, ui), CL: names, terms, workshop, CL: workshop_export"]
   N --> P["bone_mapper (rules, CL ui), file_access, debug"] --> Q["Entity adapters"]
 ```
@@ -87,7 +89,9 @@ flowchart TD
   detaches or copies.
 - **Menus.** Context: `mmdhl_reset_physics`, `mmdhl_physics_editor`, `mmdhl_prop_collision`,
   `mmdhl_prop_gravity`. Spawn menu: the "External Models" tab (menu.lua), Utilities pages MMDHL
-  and MMDHLProps (ui.lua), NPC and player-model entries (`RegisterActor`).
+  (every Physics & Performance setting, `BuildPhysicsSettingsForm`) and MMDHLProps under User,
+  MMDHLServer under Admin (the server settings, `serverSettings.Rows`) (ui.lua), NPC and
+  player-model entries (`RegisterActor`).
 
 **Hooks other addons can use.**
 - CL `MMDHL.RequestUserFile(opts,cb)`: returns true; absent when the gate failed.
@@ -96,6 +100,8 @@ flowchart TD
 - SV `MMDHLCanEdit(p,ent,prop)`, `MMDHLCanEditPhysics(p,ent,op)`, `MMDHLCanEditBoneMap(p,id)`,
   `MMDHLCanSetPlayerModel(p,asset,rig)`: false refuses.
 - SV `MMDHLCanSavePhysicsDefault(p,asset)`: any non-nil return overrides (true allows).
+- SV `MMDHLCanChangeServerSettings(p,name,value)`: any non-nil return overrides (true allows)
+  the default (single player, the listen server's host, superadmins).
 - CL `MMDHLFullPhysics(ent)`: true means no LOD.
 - CL `MMDVMDNPCPoseCut(ent,seconds)` (run by animation addons such as the MMD VMD NPC player):
   `mmdhl.MarkTeleport`, the secondary world is carried across the jump instead of simulated.
@@ -232,7 +238,16 @@ messages, ConVars and DATA files have an owner column in §6–§8.
 - `native_tools` (SH). SV eye wrappers. `compat` (SV): legacy physgun.
 
 **Physics** (chapter 04)
-- `physics_settings` (CL): `PhysicsSettingDefaults`, SetSecondaryTuning.
+- `physics_settings` (CL): `PhysicsSettingDefaults`, SetSecondaryTuning (gravity scale from
+  `SecondaryGravityScale`: sv_gravity, polled 2/s, over the baseline, or the fixed value),
+  SetSecondaryBuoyancy. One row list for the Physics & Performance tab (`SettingsTab`) and
+  Utilities forms (`SettingsForm`, `BuildPhysicsSettingsForm`); the form keeps the Utilities
+  page's own labels.
+- `secondary_water` (CL): `UpdateSecondaryWater(ent,palette)` from native_render's pose loop
+  sends `SetSecondaryWater` (4 Hz, only on change, only while `secondary_buoyancy` is on);
+  `secondaryWater.Level` finds the surface with `util.PointContents`.
+- `server_settings` (SH): the static prop limits (replicated), net `mmdhl_server_setting`,
+  `serverSettings.Valid`/`CanChange` (SV), `serverSettings.Rows` (CL, the tab and Admin page).
 - `physics_lod` (CL): pure `PhysicsLODPolicy`.
 - `physics_reset` (SH): `ResetPhysics`; CL `MarkTeleport` (hook `MMDVMDNPCPoseCut`).
 - `physics_profile` (SH, pure): `mmdhl.physics`.
@@ -293,6 +308,7 @@ native loads. Not pre-pooled: catalog_forget, bonemap_*, secondary_backend, work
 | workshop_ready (workshop) | C→S | — | listen host, 2 s |
 | prop_action (props/server) pre | C→S | action, id, ent, settings JSON | spawn (one pending), remove_asset, replace_asset (single player), resize (0.25 s), freeze, remove; owner check |
 | prop_status / prop_catalog / prop_collision pre | S→C | like spawn_status / ≤ 32 × (id, name, triangles, bytes) / id, ≤ 60000 B zip | C timeout 75 s (600 s while awaiting approval) |
+| server_setting (server_settings) pre | C→S | name, value | the 7 known settings; a number, rounded, within range; single player, listen host or superadmin unless `MMDHLCanChangeServerSettings`; refused → notice |
 | prop_forget / prop_attach / prop_attach_open pre | C→S / C→S / S→C | ids / action, target, existing, id, bone i16, vec, ang, scale / target, existing | prop_forget: single player. prop_attach: 0.2 s, finite, offset ≤ 4096, CanTool, owner |
 
 **`share` protocol.**
@@ -316,7 +332,7 @@ Flags: A archived, U userinfo. Help texts are English.
 |---|---|
 | Language (i18n) | `language` '' (follows `gmod_language`); `i18n_debug` 0 (not archived) |
 | Rendering (client, native_render) | `force_immediate_rendering` 0; `flashlight_overlap_fix`, `vertex_cache`, `compact_vertices`, `smooth_stepped_poses`, `gpu_skinning`, `soft_alpha` all 1; `update_lod` 1 |
-| Physics (physics_settings) | `secondary_iterations` 10 (−1 off, 0 jiggle); `secondary_gravity` 1, `secondary_damping` 1; `secondary_stretch` 0, `secondary_stretch_tolerance` 1; `vrm_relative_damping` 1; `workers` 0 |
+| Physics (physics_settings) | `secondary_iterations` 10 (−1 off, 0 jiggle); `secondary_gravity` 1 (multiplier), `secondary_gravity_baseline` 600 (515/600/800: the sv_gravity that is 9.81 m/s²), `secondary_gravity_override` 0, `secondary_gravity_custom` 9.81; `secondary_damping` 1; `secondary_buoyancy` 0, `secondary_buoyancy_strength` 1.2, `secondary_water_drag` 2 (turns itself off on a binary module without `SetSecondaryBuoyancy`); `secondary_stretch` 0, `secondary_stretch_tolerance` 1; `vrm_relative_damping` 1; `workers` 0 |
 | LOD (physics_lod) | `lod_{enabled,near,full,middle,cutoff,hidden_seconds,speed,angular_speed}` = 1, 300, 1000, 2000, 4000, 2, 120, 90 |
 | Sleep (secondary_backend) | `secondary_{sleep,sleep_linear,sleep_angular,sleep_seconds,wake_drift,wait_ms}` = 1, .5, .35, 1.5, .02, 0 |
 | Shortcuts (physics_reset) | `reset_all_key` 0, `toggle_physics_key` 0; `last_physics_accuracy` 10 |
@@ -333,11 +349,12 @@ Flags: A archived, U userinfo. Help texts are English.
 
 **SV, archived**
 - carrier: `native_carrier` 1 (0 = legacy backend); `backend_version` 0 (migration marker).
-- props/server: `prop_max_{materials,package_mb,texture_dimension,expanded_mb}` = 128, 256,
-  4096, 1024 (2.3.0's limits). Maxima 128, 2048, 16384, 4096: what the binary module accepts
-  from props imported with `full_textures` (2.3.1).
 
-**SH, archived + replicated** (physics_editor)
+**SH, archived + replicated** (server_settings, physics_editor; the spawn menu changes them through
+`mmdhl_server_setting`)
+- server_settings: `prop_max_{materials,package_mb,texture_dimension,expanded_mb}` = 128, 256,
+  4096, 1024 (2.3.0's limits; props/server `P.InLimits` reads them). Maxima 128, 2048, 16384,
+  4096: what the binary module accepts from props imported with `full_textures` (2.3.1).
 - `physics_editor`: 1 on a dedicated server, else 2 (0 nobody, 1 admins, 2 editors).
 - `physics_editor_cooldown` 3 s; `physics_editor_budget` 20 per 10 min (superadmins exempt).
 

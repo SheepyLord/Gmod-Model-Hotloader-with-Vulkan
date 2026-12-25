@@ -43,7 +43,15 @@ int main(int argc,char** argv){try{
  std::swap(m->indices[4],m->indices[5]);m->materials.resize(2);
  m->materials[0].count=3;m->materials[1].first=3;m->materials[1].count=3;buildLightOverlaps(*m);
  check(m->lightOverlaps.empty(),"Different material layers must remain complete");
- check(m->lightLayerRanks==std::vector<unsigned>{0,1},"Coplanar material order missing");
- if(argc>2){auto real=parse(readFile(argv[2]));std::cout<<"Real model: "<<real->vertices.size()<<" vertices, "<<real->indices.size()/3<<" triangles, "<<real->lightOverlaps.size()<<" overlap candidate groups\n";}
+ check(m->lightLayerRanks==std::vector<unsigned>{0,1}&&m->tracedLayerRanks==m->lightLayerRanks,"Coplanar material order missing");
+ // A lining under its cloth: apart for a ray tracer when one of them is two-sided (it has no order of drawing), as they were made else,
+ // and never by the raster's depth steps.
+ std::swap(m->indices[4],m->indices[5]);
+ for(int sides=0;sides<4;sides++){
+  m->materials[0].twoSided=sides&1;m->materials[1].twoSided=sides&2;buildLightOverlaps(*m);
+  check(m->lightLayerRanks==std::vector<unsigned>{0,0}&&m->lightOverlaps.empty(),"A lining takes part in the raster's layers");
+  check(m->tracedLayerRanks==(sides?std::vector<unsigned>{0,1}:std::vector<unsigned>{0,0}),sides?"A two-sided cloth lies on its lining for a ray tracer":"One-sided layers are moved");
+ }
+ if(argc>2){auto real=parse(readFile(argv[2]));std::cout<<"Real model: "<<real->vertices.size()<<" vertices, "<<real->indices.size()/3<<" triangles, "<<real->lightOverlaps.size()<<" overlap candidate groups, layers that stand off:";for(size_t i=0;i<real->tracedLayerRanks.size();i++)if(real->tracedLayerRanks[i])std::cout<<' '<<real->materials[i].name<<'='<<real->tracedLayerRanks[i]<<(real->lightLayerRanks[i]==real->tracedLayerRanks[i]?"":" (its lining's side)");std::cout<<'\n';}
  std::cout<<"Coincident flashlight surfaces, animation/UV separation, winding, visibility and masked ranges passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

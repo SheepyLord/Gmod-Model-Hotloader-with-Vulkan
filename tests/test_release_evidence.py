@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 import native_manifest
 PWSH=shutil.which('pwsh') or str(Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')
-NATIVE={'client':'gmcl_mmdhl_win64.dll','server':'gmsv_mmdhl_win64.dll','runtime':'mmdhl_runtime_win64.dll','worker':'mmdhl_worker.exe','coacd':'lib_coacd.dll'}
+NATIVE=dict(native_manifest.PLATFORM_FILES['win64'],active=native_manifest.active_file('win64'))
 NATIVE_LINUX_RUNTIME=native_manifest.PLATFORM_FILES['linux64']['runtime']
 parent=(ROOT/'test-output').resolve();parent.mkdir(exist_ok=True)
 scratch=Path(tempfile.mkdtemp(prefix='release-',dir=parent)).resolve()
@@ -45,6 +45,11 @@ try:
         with zipfile.ZipFile(p['archive']) as z:names.append(z.namelist())
     assert 'GarrysMod/bin/win64/d3d9.dll' in names[0]
     assert not any('d3d9.dll' in n or 'DXVK-LICENSES' in n for n in names[1])
+    for entries in names:
+        assert 'GarrysMod/'+NATIVE['runtime'] in entries
+        assert 'GarrysMod/garrysmod/lua/bin/'+NATIVE['active'] in entries
+        assert 'GarrysMod/bin/win64/LICENSES/nldelirium-LICENSE.txt' in entries
+        assert 'GarrysMod/bin/win64/LICENSES/nldelirium-NOTICE.txt' in entries
     # Both carry the project license and every dependency notice beside the files they
     # cover (GarrysMod/bin/win64/LICENSES), point to the public repository, and ship no
     # source archive (the source is the public repository).
@@ -115,11 +120,11 @@ try:
     assert recorded['renderer']['sha256']==with_renderer['renderer']['sha256'] and recorded['files']==with_renderer['files']
     # Only a record: nothing it lists ships.
     manifest_only=scratch/'manifest-only/GarrysMod/garrysmod/lua/bin';manifest_only.mkdir(parents=True)
-    shutil.copyfile(build/'native-release.json',manifest_only/'mmdhl-native-release.json')
+    shutil.copyfile(build/'native-release.json',manifest_only/'mmdhl-vanilla-release.json')
     code,log,_=update(scratch/'manifest-only');assert code!=0 and 'does not contain' in log,log
     # A changed native file, a missing game runtime, a changed renderer, no renderer at all.
-    code,log,_=update(variant('tampered',lambda t:(t/'Review-Package-opengl-remix/GarrysMod/garrysmod/lua/bin/mmdhl_worker.exe').write_bytes(b'changed')));assert code!=0 and 'worker' in log,log
-    code,log,_=update(variant('no-runtime',lambda t:(t/'Review-Package-vulkan/GarrysMod/bin/win64/mmdhl_runtime_win64.dll').unlink()));assert code!=0 and 'game runtime' in log,log
+    code,log,_=update(variant('tampered',lambda t:(t/'Review-Package-opengl-remix/GarrysMod/garrysmod/lua/bin/mmdhl_vanilla_worker.exe').write_bytes(b'changed')));assert code!=0 and 'worker' in log,log
+    code,log,_=update(variant('no-runtime',lambda t:(t/'Review-Package-vulkan/GarrysMod/bin/win64/mmdhl_vanilla_runtime_win64.dll').unlink()));assert code!=0 and 'game runtime' in log,log
     code,log,_=update(variant('bad-renderer',lambda t:(t/'Review-Package-vulkan/GarrysMod/bin/win64/d3d9.dll').write_bytes(b'changed')));assert code!=0 and 'renderer' in log,log
     code,log,_=update(variant('no-renderer',lambda t:shutil.rmtree(t/'Review-Package-vulkan')));assert code!=0 and 'no package ships d3d9.dll' in log,log
     print('PASS: renderer kept by native-only manifest runs (Windows and Linux), packager reports staged names and ships the Linux renderer only in -vulkan, policy update rejects manifest-only, tampered, runtime-less and renderer-less artifacts')

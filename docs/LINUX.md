@@ -4,8 +4,12 @@ Model Hotloader's native files exist for two platforms (`release.hpp`'s `MMDHL_P
 
 | Platform | Game | Files in `garrysmod/lua/bin` |
 |---|---|---|
-| `win64` | Windows x64 (both branches' 64-bit executables) | `gmcl/gmsv_mmdhl_win64.dll`, `mmdhl_runtime_win64.dll` (also `bin/win64`), `mmdhl_worker.exe`, `lib_coacd.dll` |
-| `linux64` | Linux, the x86-64 branch | `gmcl/gmsv_mmdhl_linux64.dll`, `libmmdhl_runtime_linux64.so`, `mmdhl_worker_linux64`, `lib_coacd.so`, `libgomp-a34b3233.so.1.0.0` |
+| `win64` | Windows x64 | `gmcl_mmdhl_vanilla_win64.dll`, `gmsv_mmdhl_vanilla_win64.dll`, `mmdhl_vanilla_runtime_win64.dll`, `mmdhl_vanilla_worker.exe`, `mmdhl_vanilla_coacd.dll`, `gmsv_mmdhl_active_win64.dll` |
+| `linux64` | Linux, the x86-64 branch | `gmcl/gmsv_mmdhl_linux64.dll`, `libmmdhl_runtime_linux64.so`, `mmdhl_worker_linux64`, `lib_coacd.so`, `libgomp-a34b3233.so.1.0.0`, `gmsv_mmdhl_active_linux64.dll` |
+
+The separate [active ragdoll module](../active/README.md) is built in the same manylinux container.
+It resolves the loaded Lua library by name and uses `-z nodelete` for the solver threads. The
+[standalone release guide](RELEASE.md) describes the two editions and the Windows runtime copies.
 
 Garry's Mod's default branch is 32-bit on Linux, which Model Hotloader does not support: on it the installation check reports an unsupported platform and loads nothing. Garry's Mod loads `gmcl_/gmsv_<name>_linux64.dll` on Linux too, and every Linux file names its platform. The modules and the worker find the runtime beside them (RPATH `$ORIGIN`), so no native file goes into `bin`.
 

@@ -10,7 +10,7 @@ mmdhl={native={}}
 IsValid=function(e)return e~=nil and e.valid~=false end
 ''')
 source = (root/'addon/lua/mmdhl/carrier.lua').read_text(encoding='utf8')
-lua.execute(source[:source.index('local entityFrame,entityCandidates')])
+lua.execute(source[source.index('function mmdhl.PresentationSuppressed'):source.index('-- Whether the client should destroy')])
 lua.execute('''
 local e={hidden=false,effect=false,serverHidden=false,dormant=false,index=12}
 function e:GetNoDraw()return self.hidden end

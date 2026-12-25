@@ -66,7 +66,11 @@ vgui={GetControlTable=function(name) return name=='DModelPanel' and PANEL or nil
 PLAYERS={} player={GetAll=function() return PLAYERS end} LocalPlayer=function() return PLAYERS[1] end
 ''')
 lua.execute(copies)
+lua.execute("mmdhl.LoadRig=function(key) return mmdhl.rigs[key] end")
+lua.execute("isfunction=function(v) return type(v)=='function' end")
+lua.execute(definition(lua,carrier,'function mmdhl.SendMorphs('))
 lua.execute(definition(lua, first, 'function mmdhl.IsLocalFirstPerson(') + definition(lua, first, 'function mmdhl.FirstPersonView('))
+lua.execute("CreateClientConVar=function() return {GetInt=function() return 0 end} end")
 lua.execute(render[render.index('local function finite('):render.index("-- Source's client bone palette")])
 lua.execute(definition(lua, instances, 'function mmdhl.SyncActorMorphs('))
 

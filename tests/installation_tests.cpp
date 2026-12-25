@@ -1,6 +1,7 @@
 #include "compatibility.hpp"
 #include "installation.hpp"
 #include <windows.h>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 using namespace mmd;
@@ -35,11 +36,65 @@ int main(int argc,char** argv){try{
  check(configureCompatibility(none).value("configured",false));check(configureCompatibility(none).value("configured",false));
  rejected=false;try{configureCompatibility({{"schema",1},{"family","source-win64-v1"},{"libraries",Json::array({profile("client.dll")})}});}catch(const std::exception& e){rejected=std::string(e.what()).find("restart")!=std::string::npos;}check(rejected);
  check(runtimeIdentity()["installApi"]==1);
+ // Paths for a server this game does not host (review finding 18): inside the game folder relative to it, the
+ // installation check's loaded and expected files marked so that they still compare; anything else its file name.
+ {
+  fs::path root=L"R:\\fixture\\game";
+  check(gameRelativePath(root,"R:\\fixture\\game\\garrysmod\\lua\\bin\\gmcl_mmdhl_win64.dll",true)=="<game>\\garrysmod\\lua\\bin\\gmcl_mmdhl_win64.dll");
+  check(gameRelativePath(root,"r:\\FIXTURE\\game\\bin\\gmpublish.exe",false)=="bin\\gmpublish.exe");
+  check(gameRelativePath(root,"\\\\?\\R:\\fixture\\game\\garrysmod\\data\\x.gma",false)=="garrysmod\\data\\x.gma");
+  check(gameRelativePath(root,"T:\\fixture\\Downloads\\model.pmx",false)=="model.pmx");
+  check(gameRelativePath(root,"R:\\fixture\\game_PoC\\garrysmod\\x.dll",true)=="x.dll");
+  auto identity=gameRelativeIdentity(root,{{"path","R:\\fixture\\game\\garrysmod\\lua\\bin\\mmdhl_runtime_win64.dll"},{"expectedPath","R:\\fixture\\game\\bin\\win64\\mmdhl_runtime_win64.dll"},{"sha256","x"}});
+  check(identity["path"]=="<game>\\garrysmod\\lua\\bin\\mmdhl_runtime_win64.dll"&&identity["expectedPath"]=="<game>\\bin\\win64\\mmdhl_runtime_win64.dll"&&identity["sha256"]=="x");
+  // A job's result loses the player's folders in every text, its files keep their names.
+  auto scrubbed=withoutFolders({{"source","T:\\fixture\\Models\\model.pmx"},{"error","Cannot read T:\\fixture\\Models\\tex\\a.png"},{"list",{"T:/fixture/Models/b.png"}}},{fs::path(L"T:\\fixture\\Models")});
+  check(scrubbed["source"]=="model.pmx"&&scrubbed["error"]=="Cannot read tex\\a.png"&&scrubbed["list"][0]=="b.png"&&!namesAbsolutePath(scrubbed["error"].get<std::string>()));
+  check(namesAbsolutePath("Cannot read C:\\x")&&!namesAbsolutePath("The export failed"));
+ }
  // vtableLength: a vtable's entries run to its last one that is code of the library; an entry another
  // module hooked (code elsewhere) inside it does not end it, data does. An early hook used to make
  // the default branch's 147-entry table look shorter, and its unshifted slots were called.
  {
   auto module=fs::path(own).filename().wstring();void* hook=reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetTickCount64"));check(hook!=nullptr);
+  // Adjacent slots still require independent targets and a fresh check on each call.
+  {
+   auto target=reinterpret_cast<void*>(&ownSlot);
+   void* slots[]={target,target};
+   struct {void** vtable;} subject{slots};
+   auto valid=[&]{
+    try{requireOwnedSlots(&subject,module.c_str(),{0,1});return true;}
+    catch(const std::runtime_error&){return false;}
+   };
+   check(valid());
+   slots[1]=hook;check(!valid()); // executable but owned by another image
+   static int data=0;
+   slots[1]=&data;check(!valid()); // owned by this image but not executable
+   slots[1]=target;check(valid());
+   SYSTEM_INFO info{};GetSystemInfo(&info);const size_t page=info.dwPageSize;
+   auto pages=static_cast<unsigned char*>(VirtualAlloc(nullptr,page*2,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+   check(pages!=nullptr);
+   struct FreePages{void* p;~FreePages(){VirtualFree(p,0,MEM_RELEASE);}} cleanup{pages};
+   subject.vtable=reinterpret_cast<void**>(pages+page-sizeof(void*));
+   subject.vtable[0]=subject.vtable[1]=target;
+   check(valid());
+   DWORD old=0;
+   check(VirtualProtect(pages+page,page,PAGE_NOACCESS,&old)!=0);
+   check(!valid()); // the second slot is exactly at the end of the first region
+   check(VirtualProtect(pages+page,page,PAGE_READONLY,&old)!=0);
+   check(valid());
+   // A slot is seen changing at once, back and forth.
+   for(int i=0;i<1000;i++){subject.vtable=slots;slots[0]=target;slots[1]=i%3==1?hook:i%3==2?static_cast<void*>(&data):target;check(valid()==(i%3==0));}
+   // A pointer across the border of two pages: both have to be open.
+   auto across=reinterpret_cast<void**>(pages+page-3);DWORD was=0;
+   check(VirtualProtect(pages+page,page,PAGE_READWRITE,&was)!=0);std::memcpy(across,&target,sizeof target);subject.vtable=across;
+   {auto one=[&]{try{requireOwnedSlots(&subject,module.c_str(),{0});return true;}catch(const std::runtime_error&){return false;}};
+    check(one());check(VirtualProtect(pages+page,page,PAGE_NOACCESS,&was)!=0);check(!one());check(VirtualProtect(pages+page,page,PAGE_READWRITE|PAGE_GUARD,&was)!=0);check(!one());
+    check(VirtualProtect(pages+page,page,PAGE_READWRITE,&was)!=0);check(one());
+    // A page nobody has touched yet is in no working set, and a freed one is gone.
+    auto fresh=static_cast<void**>(VirtualAlloc(nullptr,page,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));check(fresh!=nullptr);subject.vtable=fresh;check(!one());fresh[0]=target;check(one());
+    check(VirtualFree(fresh,0,MEM_RELEASE)!=0);check(!one());}
+  }
   auto measure=[&](size_t count,std::initializer_list<size_t> hooked,size_t compiled,bool& known){
    std::vector<void*> table(count,reinterpret_cast<void*>(&ownSlot));for(auto i:hooked)table[i]=hook;table.push_back(nullptr);
    struct {void* const* vtable;} object{table.data()};
@@ -60,10 +115,10 @@ int main(int argc,char** argv){try{
   check(fixture.is_absolute()&&fixture.parent_path()==base&&!fs::exists(fixture));fs::create_directory(fixture);
   struct Clean{fs::path dir,base;~Clean(){SetEnvironmentVariableW(L"MMDHL_TEST_WORKER_TIMEOUT",nullptr);if(dir.parent_path()==base&&dir.filename().wstring().starts_with(L"installation-worker-fixture-")){std::error_code error;fs::remove_all(dir,error);}}} cleanup{fixture,base};
   rejected=false;try{probeWorker(fixture,false);}catch(const std::exception& e){rejected=std::string(e.what()).find("startup failed")!=std::string::npos;}check(rejected);
-  fs::copy_file(own,fixture/L"mmdhl_worker.exe");
+  fs::copy_file(own,fixture/MMDHL_WORKER_FILE);
   // A missing imported runtime must report child startup failure, not hang.
   rejected=false;try{probeWorker(fixture,false);}catch(...){rejected=true;}check(rejected);
-  fs::copy_file(wide(runtimeIdentity()["path"].get<std::string>()),fixture/L"mmdhl_runtime_win64.dll");
+  fs::copy_file(wide(runtimeIdentity()["path"].get<std::string>()),fixture/MMDHL_RUNTIME_FILE);
   rejected=false;try{probeWorker(fixture,false);}catch(const std::exception& e){rejected=std::string(e.what()).find("exit 37")!=std::string::npos;}check(rejected);
   SetEnvironmentVariableW(L"MMDHL_TEST_WORKER_TIMEOUT",L"1");
   rejected=false;try{probeWorker(fixture,false);}catch(const std::exception& e){rejected=std::string(e.what()).find("timed out")!=std::string::npos;}check(rejected);

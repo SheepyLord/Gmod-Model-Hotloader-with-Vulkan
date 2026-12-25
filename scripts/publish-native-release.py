@@ -2,7 +2,7 @@
 Workshop policy that records and recommends it (the addon runs native files it
 does not know too, with a warning; the policy decides which run without one).
 
-  python scripts/publish-native-release.py publish --run <id> --notes whats-new.md [--dry-run]
+  python scripts/publish-native-release.py publish --run <id> --notes whats-new.md (--dry-run | --scan-report report.json)
   python scripts/publish-native-release.py supersede <older-label> --note note.md
 
 publish:
@@ -12,8 +12,8 @@ publish:
     (Main may also be one unpushed publication commit of this release ahead: its
     push failed, and it is pushed.)
  2. Its packages are downloaded: Windows -win64-vulkan and -win64-opengl-remix, and
-    Linux -linux64-vulkan and -linux64-opengl when the run built them. A platform's
-    two packages must carry the same release record (mmdhl-native-release.json,
+    Linux -linux64-vulkan and -linux64-opengl. A platform's
+    two packages must carry the same release record (mmdhl-vanilla-release.json,
     on Linux mmdhl-native-release-linux64.json) of the same release and the run's
     commit, every native file must match that record, the Vulkan package's renderer
     (d3d9.dll; on Linux libtogl_client.so and libdxvk_d3d9.so) its renderer record,
@@ -29,7 +29,10 @@ publish:
     check-lua-tests.py run, and addon.gma is built with gmad from the committed
     addon folder (files git does not track never reach it) and checked against it.
     If any of this fails, GitHub and the repository stay as they were.
- 4. The GitHub release <label> is created at the run's commit with all the zips.
+ 4. Windows Defender must have cleared the exact public GMA and all four
+    zips, each archive and its unpacked files. Pass the scan report for the
+    dry run to --scan-report. The GitHub release is created at the run's
+    commit. Mark it latest after download verification.
     --notes holds the "What's new" list; the rest of the notes (requirements,
     packages, install, checksums) is standard. A release or tag is never replaced or
     deleted: an existing tag must name the run's commit and an existing release may
@@ -45,7 +48,8 @@ the work folder), prints the notes and the policy change, and leaves GitHub alon
 supersede prepends a note (Markdown, shown as a quote) to an older release's
 notes, once; its files stay as they are.
 
-Uploading addon.gma to the Workshop and the packages to the mirror stays manual.
+The Workshop upload with recordings is built separately by workshop_audio.py.
+Scan that GMA too, and keep recordings out of the public addon.gma.
 """
 import argparse, hashlib, io, json, pathlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, zipfile, zlib
 
@@ -61,7 +65,7 @@ GMA = ROOT / 'addon.gma'
 # renderer.
 PACKAGES = {'win64': ('vulkan', 'opengl-remix'), 'linux64': ('vulkan', 'opengl')}
 # Each package's release record, beside the native files in garrysmod/lua/bin.
-RECORD_FILES = {'win64': 'mmdhl-native-release.json', 'linux64': 'mmdhl-native-release-linux64.json'}
+RECORD_FILES = {'win64': 'mmdhl-vanilla-release.json', 'linux64': 'mmdhl-native-release-linux64.json'}
 LUA_BIN = 'GarrysMod/garrysmod/lua/bin'
 SUBJECT = 'Approve and recommend native release '
 NOTES = '''Native files for **Model Hotloader**: {about}.
@@ -70,6 +74,10 @@ NOTES = '''Native files for **Model Hotloader**: {about}.
 {whats_new}
 
 Use it with the current Workshop version of the addon.
+
+**Also using [RTX Remix for Garry's Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3829070317)?**
+Keep both subscriptions and install the Windows **opengl-remix** download once. On an RTX start, the bundled
+Hotloader takes over. Start without RTX to return to the standalone version with your library intact.
 
 **Requirements**
 - The Lua addon comes from the Steam Workshop: **[Model Hotloader]({workshop})**. Subscribe to it, then install one of the packages below.
@@ -89,7 +97,7 @@ Use it with the current Workshop version of the addon.
 
 {install}
 
-`INSTALL.txt` in each archive has the details (the Windows one's step 1 still names only the x86-64 beta; either 64-bit branch works). The licence notices are installed to {notices}; the game doesn't load them.
+`INSTALL.txt` in each archive has the details. The licence notices are installed to {notices}. The separate active ragdoll module is GPL-3.0-only.
 
 ## Checksums
 
@@ -108,10 +116,10 @@ PLATFORM_NOTES = {
         requirement='- Windows: the Microsoft Visual C++ x64 Redistributable.',
         packages=("**Windows, most PCs.** Also installs DXVK as `bin\\win64\\d3d9.dll`, so Garry's Mod renders through Vulkan. Needs a graphics driver with Vulkan 1.3.",
                   "**Windows with RTX Remix, ReShade or another `d3d9.dll`**, or PCs where DXVK doesn't work. Keeps the game's own Direct3D 9 renderer."),
-        troubleshoot="- **Windows:** if the game crashes or draws wrongly with the Vulkan package (likely with little video memory or an older GPU), delete `bin\\win64\\d3d9.dll` in your Garry's Mod folder, for example `C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod\\bin\\win64\\d3d9.dll`. The game then renders with its own Direct3D 9 again.",
+        troubleshoot="- **Windows** If DXVK causes a problem, move only this download's DXVK file at bin/win64/d3d9.dll outside the game folder. Keep any renderer installed separately.",
         install='''**Windows**
 1. Close Garry's Mod. Run it as 64-bit: the default branch's `gmod_win64.exe`, or the x86-64 beta (Steam > Garry's Mod > Properties > Betas).
-2. Copy the `GarrysMod` folder from the archive onto your Garry's Mod folder, for example `C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod`, and replace existing files.
+2. Merge the archive's GarrysMod folder into the game folder. Include the DLL beside gmod_win64.exe and both subfolders.
 3. Start the game and open **Q > External Models**. It confirms the installation or tells you what is missing.''',
         notices='`bin\\win64\\LICENSES` (Windows)'),
     'linux64': dict(
@@ -230,11 +238,21 @@ def check_packages(platform, packages):
     if record.get('installApi') != 1: raise SystemExit(f'Unsupported installApi {record.get("installApi")}')
     if record.get('platform') != platform: raise SystemExit(f'The {platform} packages carry a record of platform {record.get("platform")}')
     if not record.get('renderer'): raise SystemExit(f'The {platform} record names no renderer for the -{vulkan} package')
+    from native_manifest import PLATFORM_FILES, active_file
+    expected = dict(PLATFORM_FILES[platform], active=active_file(platform))
+    if {key: f['name'] for key, f in record['files'].items()} != expected:
+        raise SystemExit(f'The {platform} package has an incomplete or mixed native set')
     for v, d in packages.items():
-        for key, f in record['files'].items(): check_file(d / LUA_BIN / f['name'], f, f'{platform}-{v} {key}')
+        for key, f in record['files'].items():
+            check_file(d / LUA_BIN / f['name'], f, f'{platform}-{v} {key}')
+        notices = d / ('GarrysMod/bin/win64' if platform == 'win64' else LUA_BIN) / 'LICENSES'
+        for name in ('nldelirium-LICENSE.txt', 'nldelirium-NOTICE.txt'):
+            if (notices / name).read_bytes().replace(b'\r\n', b'\n') != (ROOT / 'active' / name).read_bytes().replace(b'\r\n', b'\n'):
+                raise SystemExit(f'The {platform}-{v} license or notice differs from source')
     if platform == 'win64':
         for v, d in packages.items():
             runtime = record['files']['runtime']
+            check_file(d / 'GarrysMod' / runtime['name'], runtime, f'{v} game root runtime')
             check_file(d / 'GarrysMod/bin/win64' / runtime['name'], runtime, f'{v} bin/win64 runtime')
         check_file(packages[vulkan] / 'GarrysMod/bin/win64/d3d9.dll', record['renderer'], 'vulkan d3d9.dll')
         if (packages[plain] / 'GarrysMod/bin/win64/d3d9.dll').exists(): raise SystemExit('The opengl-remix package carries a d3d9.dll')
@@ -391,10 +409,26 @@ def package_addon(game_root, work, policy):
     archive = subprocess.run(['git', 'archive', '--format=tar', 'HEAD', 'addon'], cwd=ROOT, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar: tar.extractall(work, filter='data')
     (tree / POLICY.relative_to(ROOT / 'addon')).write_bytes(policy)
+    from stage_addon import stage
+    stage(tree)
     out = work / 'addon.gma'
     out.unlink(missing_ok=True)
     run(game_tool(game_root, 'gmad.exe'), 'create', '-folder', tree, '-out', out)
+    # gmad stamps the wall clock into its header. A second build from the
+    # same inputs must yield exactly the bytes that passed the release scan.
+    data = bytearray(out.read_bytes())
+    if data[:5] != b'GMAD\x03' or struct.unpack_from('<I', data, len(data) - 4)[0] != zlib.crc32(data[:-4]):
+        raise SystemExit('gmad returned an unexpected archive or a damaged footer')
+    stamp = int(run('git', 'show', '-s', '--format=%ct', 'HEAD').stdout)
+    struct.pack_into('<Q', data, 13, stamp)
+    struct.pack_into('<I', data, len(data) - 4, zlib.crc32(data[:-4]))
+    out.write_bytes(data)
     old, new = parse_gma(GMA), parse_gma(out)
+    expected = {p.relative_to(tree).as_posix() for p in tree.rglob('*') if p.is_file() and p != tree / 'addon.json'}
+    if set(new['files']) != expected:
+        raise SystemExit('gmad skipped or added inputs: ' + str(sorted(set(new['files']) ^ expected)))
+    if any(p.startswith('sound/') for p in new['files']):
+        raise SystemExit('Keep private Workshop recordings out of the public GMA')
     if old['header'] != new['header']: raise SystemExit('addon.gma header (title, description, author) differs from the committed one')
     for path_, data in new['files'].items():
         if (tree / path_).read_bytes() != data: raise SystemExit(f'addon.gma: {path_} differs from the addon folder')
@@ -402,6 +436,25 @@ def package_addon(game_root, work, policy):
     removed = sorted(set(old['files']) - set(new['files']))
     print(f'addon.gma: {len(new["files"])} files; changed {changed}; removed {removed}')
     return out if changed or removed else None
+
+
+def verify_scans(report_path, archives):
+    """Check Defender results for the exact bytes that would ship."""
+    if not report_path:
+        raise SystemExit('Build with --dry-run and scan the zips and addon.gma before publishing')
+    report = json.loads(report_path.read_text(encoding='utf-8-sig'))
+    if (report.get('clean') is not True or report.get('detections')
+            or pathlib.PureWindowsPath(report.get('scanner', '')).name.lower() != 'mpcmdrun.exe'):
+        raise SystemExit('Windows Defender did not return a clean release report')
+    clean_trees = {t['archive'] for t in report['trees']
+                   if t.get('clean') is True and t.get('exit') == 0 and t.get('file_count', 0) > 0
+                   and not t.get('detected_files') and not t.get('threats')}
+    checked = {(pathlib.PureWindowsPath(f['file']).name, f['sha256']) for f in report['files']
+               if f.get('clean') is True and f.get('exit') == 0 and not f.get('threats') and f['file'] in clean_trees}
+    for path in archives:
+        if (path.name, sha256(path)) not in checked:
+            raise SystemExit(f'Missing clean Defender results for {path.name} or its unpacked contents')
+    print('Windows Defender verified for these archives and their unpacked files')
 
 
 def remote_tag(label):
@@ -431,7 +484,7 @@ def ensure_release(label, commit, zips, notes):
     if tag and tag != commit: raise SystemExit(f'Tag {label} names {tag}, not the run commit {commit}; it is left as it is')
     info = view_release(label)
     if info is None:
-        run('gh', 'release', 'create', label, '--repo', REPO, '--target', commit, '--title', f'Model Hotloader {label}', '--notes-file', notes, *zips)
+        run('gh', 'release', 'create', label, '--repo', REPO, '--latest=false', '--target', commit, '--title', f'Model Hotloader {label}', '--notes-file', notes, *zips)
         print('release created:', f'{REPO_URL}/releases/tag/{label}')
     else:
         assets = {a['name']: a.get('digest') for a in info['assets']}
@@ -440,7 +493,7 @@ def ensure_release(label, commit, zips, notes):
             raise SystemExit(f'Release {label} exists already for other files or another commit ({", ".join(other) or info["targetCommitish"]}); it is left as it is')
         missing = [z for z in zips if z.name not in assets]
         if missing: run('gh', 'release', 'upload', label, '--repo', REPO, *missing)
-        if info['isDraft']: run('gh', 'release', 'edit', label, '--repo', REPO, '--draft=false')
+        if info['isDraft']: run('gh', 'release', 'edit', label, '--repo', REPO, '--latest=false', '--draft=false')
         print(f'release {label}:', 'completed and published' if missing or info['isDraft'] else 'exists for this build; kept as it is')
     info, tag = view_release(label), remote_tag(label)
     held = {a['name']: a.get('digest') for a in info['assets']} if info else {}
@@ -472,6 +525,8 @@ def publish(args):
     pending = check_repository(args.dry_run)
     commit = check_run(run_id)
     records, packages = download(run_id, work / 'packages')
+    if set(records) != set(PACKAGES):
+        raise SystemExit('A release must include both Windows and Linux packages')
     record = records['win64']
     label, build = record['release'], record['build']
     for platform, other in records.items():
@@ -499,6 +554,7 @@ def publish(args):
         if added: raise SystemExit(f'The unpushed publication commit lacks the record of {label}')
         evaluate(policy, label)
         if package_addon(args.game_root, work, POLICY.read_bytes()): raise SystemExit('The unpushed addon.gma differs from its addon folder')
+        verify_scans(args.scan_report, [*zips, GMA])
         ensure_release(label, commit, zips, work / 'notes.md')
         push()
         return
@@ -521,6 +577,7 @@ def publish(args):
             if result.returncode: raise SystemExit(f'{script} failed:\n{result.stdout}{result.stderr}')
         gma = package_addon(args.game_root, work, POLICY.read_bytes())
         if gma: shutil.copyfile(gma, GMA)
+        verify_scans(args.scan_report, [*zips, GMA])
         ensure_release(label, commit, zips, work / 'notes.md')
         run('git', 'add', POLICY, GMA)
         if not run('git', 'diff', '--cached', '--name-only').stdout.strip():
@@ -558,6 +615,7 @@ def main():
     p.add_argument('--commit-note', type=pathlib.Path, help='paragraph added to the policy commit message')
     p.add_argument('--trailer', action='append', help='commit message trailer line')
     p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--scan-report', type=pathlib.Path, help='Defender JSON for the four ZIPs and public addon.gma')
     s = commands.add_parser('supersede')
     s.add_argument('label'); s.add_argument('--note', required=True, type=pathlib.Path)
     args = parser.parse_args()

@@ -52,10 +52,12 @@ public:
  // state. Nothing in the frame waits for physics unless a wait budget is set.
  struct Input {
   double time=0,elapsed=0;
-  std::vector<btTransform> pose;
+  std::vector<btTransform> pose; // compact carrier sample, filled by submitAsync
   std::vector<float> morphs;
   std::shared_ptr<const std::vector<btTransform>> manual;
   btVector3 boundsMinimum{0,0,0},boundsMaximum{0,0,0};
+  // The water surface around the character in simulation space (Instance::waterPlane).
+  bool water=false;btVector3 waterNormal{0,1,0};float waterOffset=0;
   bool reset=false,carry=false;
   bool resumeQuality=false;int qualityDivisor=1;
   std::string resetReason;
@@ -76,8 +78,16 @@ public:
  // Resting bodies of v2 worlds may deactivate; followers wake their chains.
  static void setSleepPolicy(bool enabled,float linear,float angular,float seconds,float wakeDrift=.02f);
  static Json sleepPolicy();
+ // `gravity` scales the authored gravity: the addon passes sv_gravity over its baseline
+ // (or an override) times the multiplier; negative values fall upwards.
+ static constexpr float MaxGravityScale=16;
  static void setTuning(int iterations,float gravity,float damping,bool stretch,float tolerance);
  static Json tuning();
+ // Bodies under the water surface (Instance::waterPlane) feel `strength` times the
+ // gravity upwards per submerged fraction (1 floats weightless) and lose `drag`
+ // of their speed per second. Off by default; client-wide like the tuning.
+ static void setBuoyancy(bool enabled,float strength,float drag);
+ static Json buoyancy();
  static int accuracy();
  std::vector<int> drivers;
  double lastMs=0,dropped=0,accumulator=0;
@@ -98,7 +108,7 @@ private:
  float tuningGravity=1,tuningDamping=1;
  void stepSprings(const std::vector<btTransform>& skin);
  void presentSprings(const std::vector<btQuaternion>& previous,const std::vector<btQuaternion>& current,bool blend);
- Json springInfo(uint64_t colliderHits,uint64_t worldHits,double stepMs,uint64_t steps) const;
+ Json springInfo(uint64_t colliderHits,uint64_t worldHits,double stepMs,uint64_t steps,unsigned submerged) const;
  struct JiggleBone {btVector3 axis{0,-1,0},tip{0,0,0},velocity{0,0,0};btQuaternion rotation=btQuaternion::getIdentity();float length=1,directionScale=1;int valveParent=-1;bool active=false,ready=false;uint64_t frame=0;};
  mutable std::vector<JiggleBone> jiggle;
  std::vector<btTransform> jiggleTargets;
@@ -121,8 +131,14 @@ private:
  std::unique_ptr<External> external;
  Instance& instance;
  nanoem_physics_world_t* world=nullptr;
- struct Rigid {nanoem_physics_rigid_body_t* value=nullptr;btTransform initial=btTransform::getIdentity(),current=btTransform::getIdentity(),previous=btTransform::getIdentity(),wakeReference=btTransform::getIdentity(),followStart=btTransform::getIdentity();int bone=-1,mode=0,anchor=-1;bool follower=false,worldAnchored=false;std::vector<int> linked;};
+ // frame: the bone whose skinning transform carries the body's animated pose (buildFrames): its own
+ // bone, else the bone of the nearest body with one through the authored joints, else the Source
+ // root; -1 for a body without a bone that the world holds through a joint (it stays at its rest
+ // place in the instance frame, as before).
+ struct Rigid {nanoem_physics_rigid_body_t* value=nullptr;btTransform initial=btTransform::getIdentity(),current=btTransform::getIdentity(),previous=btTransform::getIdentity(),wakeReference=btTransform::getIdentity(),followStart=btTransform::getIdentity();int bone=-1,frame=-1,mode=0,anchor=-1;bool follower=false,worldAnchored=false;std::vector<int> linked;};
  std::vector<Rigid> bodies;
+ // A body's pose in the animated skeleton `skin`: its rest transform carried by its frame bone.
+ static btTransform animatedPose(const Rigid& b,const std::vector<btTransform>& skin){return b.frame>=0?skin[b.frame]*b.initial:b.initial;}
  std::vector<btTransform> display;
  std::vector<btVector3> displayCompensation;
  struct Joint {nanoem_physics_joint_t* value=nullptr;bool active=false,stretchGuard=false;int a=-1,b=-1,sourceIndex=-1;btTransform frameA,frameB;btVector3 lower,upper;float stretchTolerance=.02f;};
@@ -131,6 +147,12 @@ private:
  std::vector<std::vector<int>> softPins;
  struct SoftVertex {int index;bool pinned;btVector3 previous,current,normal,previousNormal;};
  std::vector<std::vector<SoftVertex>> softFrames;
+ // The model can have hundreds of simulated or decorative bones. Only
+ // the carrier-controlled bones (including aliases) appear in the queue.
+ // This list is immutable after construction, shared by the frame and tick.
+ std::vector<size_t> sampleBones;
+ std::vector<btTransform> samplePose(const std::vector<btTransform>& full)const;
+ void restorePose(std::vector<btTransform>& full,const std::vector<btTransform>& sample)const;
  struct Sample {double time;std::vector<btTransform> pose;};
  std::deque<Sample> inputs;
  btTransform previousRoot=btTransform::getIdentity(),currentRoot=btTransform::getIdentity();
@@ -147,6 +169,12 @@ private:
  std::unordered_map<const btCollisionObject*,int> bodyLookup;
  unsigned tuningVersionApplied=0;bool stretchEnabled=false;float stretchToleranceScale=1;
  btVector3 authoredGravity{0,-9.8f,0};
+ // The water plane of the tick being solved (tick-owned, like the pose), each body's
+ // submerged fraction at the last tick, and how many bodies were in the water.
+ bool waterActive=false,waterApplied=false;btVector3 waterNormal{0,1,0};float waterOffset=0;
+ std::vector<float> waterFraction;unsigned submergedBodies=0;
+ void applyWater(float seconds);
+ SpringSystem::Water springWater() const;
  bool v2=false,async=false;unsigned sleepVersionApplied=0;
  // Asynchronous scheduling state. `mutex` guards the queue, `running`,
  // `stopping`, the pending collision mode and the published state.
@@ -163,9 +191,9 @@ private:
   int iterations=10;double physicsTotalMs=0,tickTotalMs=0,guardTotalMs=0,tickCpuTotalMs=0;
   std::vector<std::array<float,3>> motion; // speed, spin, Bullet activation state per body
   double simulationTime=0,inputTime=0,accumulator=0,dropped=0,physicsMs=0,sceneMs=0,poseMs=0,lastMs=0,submittedTime=0;
-  uint64_t ticks=0,resets=0,carries=0,sceneSequence=0;unsigned steps=0,sleeping=0,contacts=0,worldContacts=0,objectContacts=0;size_t mirrors=0;double captureMs=0,syncMs=0;
+  uint64_t ticks=0,resets=0,carries=0,sceneSequence=0;unsigned steps=0,sleeping=0,submerged=0,contacts=0,worldContacts=0,objectContacts=0;size_t mirrors=0;double captureMs=0,syncMs=0;
   std::string resetReason;Json broadphase;
-  std::vector<btQuaternion> springPrevious,springCurrent;uint64_t springColliderHits=0,springWorldHits=0,springSteps=0;double springMs=0;
+  std::vector<btQuaternion> springPrevious,springCurrent;uint64_t springColliderHits=0,springWorldHits=0,springSteps=0;double springMs=0;unsigned springSubmerged=0;
  };
  std::shared_ptr<const Solved> published,presented;
  // Render-thread presentation state: the last few distinct simulation states
@@ -177,7 +205,7 @@ private:
  FrameStats statsFrom(const Solved&) const;
  void publishSolved(unsigned steps,double startedMs,double poseMs,double submittedTime);
  void runAsync();
- void tickAsync(const Input&);
+ void tickAsync(Input&);
  void resetTick(const Input&);
  void carryTick(const Input&);
  void applyCollisionFlags(unsigned flags);
@@ -186,6 +214,7 @@ private:
  void applySleepPolicy();
  void applyTuning();
  void stabilizeJoints();
+ void buildFrames();
  void buildAttachments();
  void readSolved(bool initial,const btTransform& root,const std::vector<btTransform>& skin);
  void present();

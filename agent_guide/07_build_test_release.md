@@ -1,5 +1,7 @@
 # 07 — Build, test, CI and release
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Verified against `main` @ `9e02a27`. Names of files/targets: see 00. **Builds write into the repo** (`vendor/`, `build*/`,
 `dist/`, `test-output/`, and tracked files listed in §1.4): check `git status` before committing.
 
@@ -76,6 +78,7 @@ cmake --build build-linux64 -j"$(nproc)" && ctest --test-dir build-linux64 --out
 | `gpu_skinning`, `gpu_skinning_morph_bounds` (env `MMDHL_REQUIRE_GPU_MORPH=1`), `gpu_skinning_control_root`, `gpu_skinning_control_root_pmd` | `mmdhl_gpu_skinning_tests` + `native-cloth21`/`native-far-morph`/`native-control-root.pmx`/`.pmd` | Hardware-skinning plan/topology vs CPU (no GPU) |
 | `secondary_midphase` | `mmdhl_midphase_tests native-chain.pmx` | Mid-phase gate bit-identical; `auto` broadphase |
 | `secondary_motion` | `mmdhl_motion_tests native-chain.pmx` | Attachments, thin map surfaces |
+| `secondary_gravity_buoyancy` | `mmdhl_buoyancy_tests native-chain.pmx` | Gravity scale (±16, sleeping bodies), water plane, buoyancy; off = dry bit for bit |
 | `flashlight_overlaps` | `mmdhl_light_overlap_tests native-chain.pmx` | Overlap masks, Remix layers |
 | `secondary_projection`, `_unaffected`, `_mass_ratio` | `mmdhl_projection_tests` + `native-stretch-prone`/`chain`/`mass-ratio` | Stabilisation keeps authored parameters |
 | `secondary_heavy_chain` | `mmdhl_heavy_chain_tests native-heavy-chain.pmx` | Heavy links stay anchored (Bullet patch) |

@@ -1,5 +1,6 @@
 // LZ77+Huffman decompression as [MS-XCA] 2.2.4 specifies it, with the 32-bit match
-// length of later Windows versions, for builds without Windows' Compression API.
+// length of later Windows versions, for builds without Windows' Compression API and for
+// Windows builds under Wine, which has none (sharing.cpp, ADR 0379).
 #include "xpress_huffman.hpp"
 #include <array>
 #include <cstring>
@@ -10,9 +11,9 @@ constexpr unsigned TableBits=15;
 constexpr uint16_t Invalid=0xffff;
 struct Reader {
  std::span<const unsigned char> in;size_t at=0;
- // Bytes past the end read as zero (the encoder's final bits may end mid-word), but a
- // stream that keeps reading far past its end is broken.
- unsigned byte(){unsigned v=at<in.size()?in[at]:0;if(++at>in.size()+8)throw std::runtime_error("Truncated compressed data");return v;}
+ // The encoder writes every word a decoder reads ahead, so a stream that needs more is cut
+ // short. Windows' decoder refuses it too.
+ unsigned byte(){if(at>=in.size())throw std::runtime_error("Truncated compressed data");return in[at++];}
  unsigned u16(){unsigned lo=byte();return lo|byte()<<8;}
  uint32_t u32(){uint32_t lo=u16();return lo|uint32_t(u16())<<16;}
 };
@@ -72,6 +73,7 @@ std::vector<unsigned char> decodeCompressionApiBuffer(std::span<const unsigned c
  // Buffer mode: a header (signature, its size, a check byte, the algorithm, the output
  // size and the chunk size, 24 bytes so far), then each chunk of up to the chunk size as
  // its compressed length (32 bits) and its stream. Model transfers hold one chunk per block.
+ // A chunk that would not shrink is stored as it is: its length is then the size of its data.
  static const unsigned char signature[4]={0x0a,0x51,0xe5,0xc0};
  auto u64=[&](size_t at){uint64_t v=0;for(int i=0;i<8;i++)v|=uint64_t(input[at+size_t(i)])<<(8*i);return v;};
  if(input.size()<24||std::memcmp(input.data(),signature,4))throw std::runtime_error("Compressed block lacks the Compression API header");
@@ -85,8 +87,9 @@ std::vector<unsigned char> decodeCompressionApiBuffer(std::span<const unsigned c
   if(input.size()-at<4)throw std::runtime_error("Truncated Compression API chunk");
   size_t length=size_t(input[at])|size_t(input[at+1])<<8|size_t(input[at+2])<<16|size_t(input[at+3])<<24;at+=4;
   if(length>input.size()-at)throw std::runtime_error("Truncated Compression API chunk");
-  auto part=decodeXpressHuffman(input.subspan(at,length),size_t(std::min<uint64_t>(chunk,outputSize-out.size())));
-  out.insert(out.end(),part.begin(),part.end());at+=length;
+  auto stream=input.subspan(at,length);at+=length;auto size=size_t(std::min<uint64_t>(chunk,outputSize-out.size()));
+  if(length==size)out.insert(out.end(),stream.begin(),stream.end());
+  else{auto part=decodeXpressHuffman(stream,size);out.insert(out.end(),part.begin(),part.end());}
   if(out.size()==outputSize&&at!=input.size())throw std::runtime_error("Data after the last Compression API chunk");
  }
  return out;

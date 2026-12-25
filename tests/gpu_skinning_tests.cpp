@@ -92,6 +92,25 @@ int wmain(int argc,wchar_t** argv){try{
   const nanoem_model_morph_t* morph=nullptr;size_t index=0;
   for(size_t i=0;i<m.morphs.size()&&!morph;i++){nanoem_rsize_t count=0;if(nanoemModelMorphGetType(m.morphs[i])==NANOEM_MODEL_MORPH_TYPE_VERTEX&&nanoemModelMorphGetAllVertexMorphObjects(m.morphs[i],&count)&&count){morph=m.morphs[i];index=i;}}
   if(morph){
+   // The CPU renderer shares the model's rest positions until the first
+   // expression. A held weight leaves the pose alone. Moving the skeleton
+   // must still deform it, and clearing the weight restores every vertex.
+   check(c.morphX.empty()&&c.morphY.empty()&&c.morphZ.empty(),label+": the unmodified CPU pose shares its layout");
+   const auto neutral=c.snapshot->vertices;
+   auto same=[](const auto& a,const auto& b){return a.size()==b.size()&&std::memcmp(a.data(),b.data(),a.size()*sizeof(DrawVertex))==0;};
+   c.morphWeights[index]=.625f;c.publish(0);
+   const auto expression=c.snapshot->vertices;
+   const auto held=c.snapshot->sequence;c.publish(0);c.publish(0);
+   check(c.snapshot->sequence==held&&!c.fullChange&&same(c.snapshot->vertices,expression),
+         label+": a held expression avoids a full CPU upload");
+   const auto previous=c.placement;
+   c.placement.setOrigin(previous.getOrigin()+btVector3(12,3,7));c.publish(1);
+   check(c.snapshot->sequence>held&&!same(c.snapshot->vertices,expression),
+         label+": an expression follows a moving character");
+   c.placement=previous;c.publish(2);
+   check(same(c.snapshot->vertices,expression),label+": returning to the same pose preserves the expression exactly");
+   c.morphWeights[index]=0;c.publish(3);
+   check(same(c.snapshot->vertices,neutral),label+": clearing the expression restores the entire CPU pose");
    auto before=g.snapshot;auto version=g.snapshot->restVersion;auto rest=g.gpuRest->positions;
    g.poseDirty=true;g.publish(0);check(g.snapshot==before,label+": an unchanged pose and morph state publishes nothing");
    g.morphWeights[index]=1;g.poseDirty=true;g.publish(0);

@@ -53,6 +53,18 @@ struct Group {
 // Brief spin before sleeping: frame work arrives in bursts (pose evaluation,
 // skinning, vertex fill), and a sleeping thread takes tens of microseconds to wake.
 constexpr auto SpinBudget=std::chrono::microseconds(25);
+// A frame waits for the chunks its workers have begun. Beside a busy program (a compiler, another game) Windows can push a
+// worker aside in the middle of one for a time slice, many frames long. For these short bursts a worker therefore comes
+// before ordinary threads; a background job, whose end no frame waits for, runs as one of them. Not below them: it takes
+// locks the frame takes too (the heap's), and starved with one it would hold the frame.
+struct WorkerPriority {
+#ifdef _WIN32
+ int now=THREAD_PRIORITY_NORMAL;
+ void set(bool frame){const int wanted=frame?THREAD_PRIORITY_ABOVE_NORMAL:THREAD_PRIORITY_NORMAL;if(now!=wanted&&SetThreadPriority(GetCurrentThread(),wanted))now=wanted;}
+#else
+ void set(bool){}
+#endif
+};
 struct Pool {
  std::mutex mutex;std::vector<std::shared_ptr<Group>> groups;std::deque<std::function<void()>> background;
  std::counting_semaphore<> signal{0};std::atomic<uint64_t> published{0};std::atomic<bool> stopping{false};
@@ -78,11 +90,12 @@ struct Pool {
   }
  }
  void loop(){
+  WorkerPriority priority;priority.set(true);
   for(;;){
    uint64_t seen=published.load(std::memory_order_acquire);
    if(auto group=takeGroup()){group->work();continue;}
    // Frame groups always win; background jobs (asynchronous physics ticks) run only when none are waiting.
-   std::function<void()> job;if(takeBackground(job)){job();continue;}
+   std::function<void()> job;if(takeBackground(job)){priority.set(false);job();job=nullptr;priority.set(true);continue;}
    if(stopping.load())return;
    if(spin(seen))continue;
    signal.acquire();
@@ -145,7 +158,9 @@ unsigned availableThreadCount(){
 #endif
  return std::max(1u,unsigned(std::thread::hardware_concurrency()));
 }
-unsigned automaticWorkerCount(unsigned logicalThreads){return std::clamp(logicalThreads<=4?logicalThreads:logicalThreads-2,1u,maximumWorkerCount());}
+// Eight lanes are enough for what a frame shares out (some hundred microseconds of skinning), and every further one is a
+// thread to wake and to wait for: with 30 of 32 a frame beside a busy program took twice as long.
+unsigned automaticWorkerCount(unsigned logicalThreads){return std::clamp(logicalThreads<=4?logicalThreads:std::min(logicalThreads-2,8u),1u,maximumWorkerCount());}
 void setWorkerCount(unsigned count){count=count?std::clamp(count,1u,maximumWorkerCount()):defaultCount();if(count!=workerCount()){claimOwnerThreadIndex();storage().reset();btResetThreadIndexCounter();storage()=std::make_unique<Pool>(count);}}
 void shutdownJobs(){claimOwnerThreadIndex();storage().reset();btResetThreadIndexCounter();}
 void initializeBulletScheduler(){

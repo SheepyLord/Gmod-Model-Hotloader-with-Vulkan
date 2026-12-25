@@ -155,34 +155,34 @@ print('PASS: older approved and no longer approved releases load (client and ser
 # native_policy.lua does not list yet), consistent: every file with other hashes, one build ID in
 # the module and the runtimes. It runs with warnings only, every feature on, and is compared by
 # the loaded module's own label and build.
-FRESH = 'feedfacecafe-20261009T000000Z'
-custom = {key: dict(f, sha256=c * 64) for (key, f), c in zip(POLICY['releases'][CURRENT]['files'].items(), 'abcde')}
+FRESH = 'feedfacecafe-20981009T000000Z'
+custom = {key: dict(f, sha256=c * 64) for (key, f), c in zip(POLICY['releases'][CURRENT]['files'].items(), 'abcdef')}
 def carried(build, server=False):
     """The build ID in the realm module and both runtime copies."""
     return {'MOD/lua/bin/' + custom['server' if server else 'client']['name']: build, 'BASE_PATH/bin/win64/' + custom['runtime']['name']: build, 'MOD/lua/bin/' + custom['runtime']['name']: build}
-worker = {'identity': {'release': '2.3.0', 'build': FRESH}, 'runtime': {'build': FRESH, 'sha256': custom['runtime']['sha256']}, 'coacd': True}
-lua, M, s, ok = session(POLICY, disk=custom, builds=carried(FRESH), loaded={'release': '2.3.0', 'build': FRESH}, probe=worker)
+worker = {'identity': {'release': CURRENT, 'build': FRESH}, 'runtime': {'build': FRESH, 'sha256': custom['runtime']['sha256']}, 'coacd': True}
+lua, M, s, ok = session(POLICY, disk=custom, builds=carried(FRESH), loaded={'release': CURRENT, 'build': FRESH}, probe=worker)
 assert ok is True and M.native is not None and M.loadError is None and not s.blocked and not s.probePending, codes(s)
 assert s.features.core and s.features.imports and s.features.detailedCollision and s.features.rendering
 assert all(M.FeatureAvailable(f) is True for f in ('core', 'imports', 'detailedCollision', 'rendering'))
-assert s.installed is None and s.unverified and s.update is None and s.loaded.module.release == '2.3.0'
+assert s.installed is None and s.unverified and s.update is None and s.loaded.module.release == CURRENT
 assert codes(s) == ['damaged_or_unrecognized'] * 5 and all(s.issues[i].warning and s.issues[i].identity for i in range(1, 6)), codes(s)
 assert lua.globals().CHECKS == 1, 'CheckCompatibility did not decide the game build'
 # No loaded_mismatch (the loaded bytes are the files on disk), no mixed builds, its own label.
-assert M.NativeReleaseAtLeast('2.3.0') and M.NativeReleaseAtLeast(CURRENT) and not M.NativeReleaseAtLeast('2.4.0')
+assert M.NativeReleaseAtLeast('2.3.0') and M.NativeReleaseAtLeast(CURRENT) and not M.NativeReleaseAtLeast('3.0.0')
 # The server realm alike: physics on, its own label.
-lua, M, s, ok = session(POLICY, server=True, disk=custom, builds=carried(FRESH, True), loaded={'release': '2.3.0', 'build': FRESH})
-assert ok is True and M.native is not None and s.features.core and s.features.physics and codes(s) == ['damaged_or_unrecognized'] * 2 and s.unverified and s.installed is None
-assert M.FeatureAvailable('physics') is True and M.NativeReleaseAtLeast('2.3.0') and not M.NativeReleaseAtLeast('2.4.0') and lua.globals().CHECKS == 1
+lua, M, s, ok = session(POLICY, server=True, disk=custom, builds=carried(FRESH, True), loaded={'release': CURRENT, 'build': FRESH})
+assert ok is True and M.native is not None and s.features.core and s.features.physics and codes(s) == ['damaged_or_unrecognized'] * (3 if 'active' in custom else 2) and s.unverified and s.installed is None
+assert M.FeatureAvailable('physics') is True and M.NativeReleaseAtLeast('2.3.0') and not M.NativeReleaseAtLeast('3.0.0') and lua.globals().CHECKS == 1
 # An older build this addon does not know: the ordinary, skippable reminder (never required).
 _, M, s, ok = session(POLICY, disk=custom, loaded={'release': '2.1.0-native.12', 'build': '0123456789ab-20260928T200000Z'})
 assert ok is True and s.features.core and s.update.installed == '2.1.0-native.12' and s.update.recommended == CURRENT and s.update.required is None
 assert s.update.url == POLICY['releases'][CURRENT]['url'] and s.update.approved is None and 'loaded_mismatch' not in codes(s)
 assert M.NativeReleaseAtLeast('2.1.0-native.12') and not M.NativeReleaseAtLeast(CURRENT)
 # Its own label counts even when the published build of that release is later (a local build of it).
-published = deepcopy(POLICY); published['releases']['2.3.0'] = dict(deepcopy(POLICY['releases'][CURRENT]), release='2.3.0', build='0123456789ab-20991231T000000Z')
-_, M, s, ok = session(published, disk=custom, loaded={'release': '2.3.0', 'build': 'feedfacecafe-20261009T000000Z'})
-assert ok is True and s.update is None and M.NativeReleaseAtLeast('2.3.0') and M.NativeReleaseAtLeast('2.3.0+local') and not M.NativeReleaseAtLeast('2.3.1')
+published = deepcopy(POLICY); published['releases'][CURRENT] = dict(deepcopy(POLICY['releases'][CURRENT]), release=CURRENT, build='0123456789ab-20991231T000000Z')
+_, M, s, ok = session(published, disk=custom, loaded={'release': CURRENT, 'build': 'feedfacecafe-20981009T000000Z'})
+assert ok is True and s.update is None and M.NativeReleaseAtLeast('2.3.0') and M.NativeReleaseAtLeast(CURRENT+'+local') and not M.NativeReleaseAtLeast('3.0.0')
 print('PASS: a build this addon does not know loads on client and server with every feature and warnings only; its own label decides NativeReleaseAtLeast and the ordinary reminder')
 
 # A compatibility policy newer than the binary: the policy without the library it does not

@@ -1,40 +1,45 @@
-# Garry's Mod Static and Character Model Hotload Importer and Softbody Simulation with Vulkan (GSCMI-SS)
+# Model Hotloader for Garry's Mod
 
-This is a binary module based addon for Garry's Mod. With this installed, 3D assets stored in common formats can be hotloaded directly into *Garry's Mod*. This plugin is implemented entirely within GMod, no external executable like [GSCMI](https://github.com/SheepyLord/Gmod-Simple-Character-Model-Importer) is required. Gmod must be ran using the x64 version. Also, it replaces the rendering API of Garry's Mod from OpenGL to Vulkan for the Vulkan ridigbody physics resolver. The performance of the game at complex scenes should increase while halves the GPU use than Vanilla. 
+Import characters and props while the game is running. Open **Q → External Models** to turn a character into a ragdoll, NPC or player model, or place a static prop. You can use the normal game renderer or the optional Vulkan renderer.
 
-Preview video: 
-[Gmod Model Hotloader and Softbody Simulation - Addon Preview](https://www.youtube.com/watch?v=IvpritG_aKQ)
-
-Unlike most modern sandbox games, in *Garry's Mod* you must first convert models or characters to the Source Engine format before you can actually use them. While being able to provide a Source engine native asset, this process is usually tedious and time consuming. We're pleased to introduce the GSCMI-SS which bypasses all limitations of the Source Engine compiler (include bone, material, physics rigidbody, shapekey count) by writing runtime model information directly into the game memory and the rendering pipeline, thereby completely resolving this issue by hotloading models into the game. The imported model is algorithmically identical to a normally spawned model in game, at least at the engine level, making the model porting process obsolete with moderate performance tradeoff when multiple models are processed in the player's view. For models with PBR textures, [Advanced Material Editor](https://steamcommunity.com/sharedfiles/filedetails/?id=3793132326) could allow further finetune of the rendering of the model in game. 
-
-If any issue appears when using Vulkan version (likely due to limited memory or old devices), please delete this file in your Gmod installation: Drive:\SteamLibrary\steamapps\common\GarrysMod\bin\win64\d3d9.dll. On Linux, verify the game files in Steam instead (Garry's Mod > Properties > Installed Files > Verify integrity of game files), which restores the game's OpenGL renderer.
-
-<img width="3840" height="2160" alt="20260924000541_1" src="https://github.com/user-attachments/assets/7d783459-ea74-42f5-a42b-1914ca347b0e" />
+[Workshop add-on](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) · [Native downloads](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/latest) · [What's new in 2.4.0](ReleaseNote.md) · [Preview video](https://www.youtube.com/watch?v=IvpritG_aKQ)
 
 ## Install and use
-1. Subscribe to the [Model Hotloader Workshop addon](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467).
-2. Download the most recent binary module package from [Releases](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases). 在中国大陆请使用[替代链接](https://pan.baidu.com/s/1eUaJAUhnnnGpNSnvFojmwQ?pwd=lord).
-3. Close Garry's Mod and copy the package's `GarrysMod` folder onto `steamapps\common\GarrysMod`, replacing files: its contents belong in the game folder itself (the one with `bin` and `garrysmod`), not in `garrysmod`. Afterwards `steamapps\common\GarrysMod\bin\win64\mmdhl_runtime_win64.dll` exists. A package copied into `garrysmod` (or `addons`) is detected: a window and External Models say where the files are and where they belong.
 
-There are two Windows packages:
+1. Subscribe to [Model Hotloader](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) and close Garry's Mod.
+2. Download **one** matching ZIP from [Releases](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/latest). Windows uses the default 64-bit game or the x86-64 beta. Linux uses the x86-64 branch.
+3. In Steam, choose **Garry's Mod → Manage → Browse local files**. Merge the contents of the ZIP's `GarrysMod` folder into this folder, where you see `bin` and `garrysmod`. Keep all files from the same build.
+4. Start a map and open **Q → External Models**. The installation page identifies the renderer, missing files and available updates.
 
-- `…-win64-vulkan.zip` (default): the native modules plus DXVK (`bin\win64\d3d9.dll`), which runs Garry's Mod's Direct3D 9 renderer on Vulkan. It lowers GPU load and lets the Vulkan physics processor share the renderer's device.
-- `…-win64-opengl-remix.zip`: the native modules only; the game keeps its own Direct3D 9 renderer. Use it if DXVK does not work on your PC, or if you use RTX Remix, ReShade or another `d3d9.dll`, which the `-vulkan` package would replace. Deleting `bin\win64\d3d9.dll` also returns the game to Direct3D 9.
+| Platform | ZIP ending | Choose it for |
+| --- | --- | --- |
+| Windows | `win64-opengl-remix.zip` | The game's Direct3D 9 renderer, RTX Remix, ReShade or another existing `d3d9.dll` |
+| Windows | `win64-vulkan.zip` | DXVK on a Vulkan 1.3 driver. This installs `bin/win64/d3d9.dll` |
+| Linux | `linux64-opengl.zip` | The game's OpenGL renderer |
+| Linux | `linux64-vulkan.zip` | DXVK and the bundled ToGL replacement on a Vulkan 1.3 driver |
 
-And two Linux packages, both for the x86-64 branch (Steam > Garry's Mod > Properties > Betas > x86-64; the default branch is 32-bit on Linux, which Model Hotloader does not support). The native files go into `garrysmod/lua/bin` (afterwards `steamapps/common/GarrysMod/garrysmod/lua/bin/libmmdhl_runtime_linux64.so` exists):
+Windows needs the Microsoft Visual C++ x64 Redistributable. The ZIP places `mmdhl_vanilla_runtime_win64.dll` beside `gmod_win64.exe`, in `bin/win64` for the beta, and in `garrysmod/lua/bin` for the importer. A server needs the native package too. See [Linux setup](docs/LINUX.md) for the Linux paths and dependencies.
 
-- `…-linux64-vulkan.zip` (default): the native modules plus `bin/linux64/libtogl_client.so` and DXVK (`bin/linux64/libdxvk_d3d9.so`). Garry's Mod on Linux runs its Direct3D 9 renderer on OpenGL through `libtogl_client.so`; the package's replacement runs it on Vulkan through DXVK, as the Windows `-vulkan` package does, and lets the Vulkan physics processor share the renderer's device. It needs a graphics driver with Vulkan 1.3. Verifying the game files in Steam returns the game to OpenGL, and so does a game update that replaces `libtogl_client.so` (copy the package again then).
-- `…-linux64-opengl.zip`: the native modules only; the game keeps its own OpenGL renderer.
+### If you also use RTX Remix
 
-The Linux files need glibc 2.28 or newer, which every Steam Linux Runtime provides. Choosing files opens zenity (part of the Steam Linux Runtime) or kdialog.
+**Keep both subscriptions and the standalone 2.4.0 files.** Install the Windows `opengl-remix` package once. On a start with [RTX Remix for Garry's Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3829070317) active, its bundled Hotloader handles characters, tools and sounds. Disable RTX or remove the RTX package and restart. The standalone Hotloader resumes automatically, using the same models and settings.
 
-The installation banner (Q > External Models) shows which renderer is active. When the Workshop addon recommends a newer binary module than the one installed, a window offers the download (it can be skipped for that version or turned off for good); older binary modules keep working, and features that need the update say so. A binary module the Workshop addon does not know yet (a build from GitHub Actions or a local build, a newer release, modified files) runs too, with a warning in External Models that **Dismiss** hides until the files change; so does a game build whose interfaces the binary's checks reject (the binary still refuses each engine call it cannot make safely). The Multicore CPU Processor is the default physics processor; the Vulkan GPU Processor is an experimental alternative that needs the DXVK renderer. 
+If you only play with RTX, its package already supplies the Hotloader. If an older standalone installation was displaced by RTX, install the full standalone 2.4.0 ZIP once to get the separate files. Copying a loose add-on into `garrysmod/addons` can override Workshop updates.
 
-If cloned with locally built binary modules, run:
+### Troubleshooting
 
-```powershell
-./scripts/install.ps1 -GameRoot 'H:\SteamLibrary\steamapps\common\GarrysMod'
-```
+- If a Windows Vulkan installation causes a startup or display problem, move only the `d3d9.dll` supplied by that ZIP out of `bin/win64`. Keep a renderer installed by another tool. On Linux, Steam's **Verify integrity of game files** restores the stock ToGL library.
+- The Workshop add-on updates separately. Earlier modules can still run, and features that need newer files tell you when to update. A game update by itself appears in diagnostics. A missing file or failed engine check still produces an alert.
+- The default physics backend uses multiple CPU cores. The experimental Vulkan backend can share the renderer's device with the DXVK download.
+
+## Try the new controls
+
+- Under **Physics & Performance → Life and Feelings**, choose a voice, change facial reactions or adjust breathing. Right-click a spawned ragdoll to bring it to life. The host can change movement and recovery under **Dynamic Active Ragdoll**.
+- **Mesh Separator** lets you select part of a model in an editor and place it from **Static Props**. The original model stays intact.
+- Face Poser captures the visible expression. **Resume live expressions** hands it back to the character.
+- RTX material effects such as bullet-hole masks require the Remix renderer. The character, voice, physics and library features work without it.
+
+<img width="3840" height="2160" alt="Model Hotloader in Garry’s Mod" src="https://github.com/user-attachments/assets/7d783459-ea74-42f5-a42b-1914ca347b0e" />
 
 ## Characters, physics and other formats
 
@@ -50,25 +55,22 @@ Many MMD and VRM models are released only for making videos. Their terms often f
 
 Select imported models in the library and choose **Export as Workshop package…** to write a `.gma` (and a preview image) to `garrysmod/data/mmd_hotloader/exports`, then publish it with the `gmpublish` command the export window copies. Players who subscribe and have this addon get the models in the library's **Workshop** folder, labelled with the Workshop item they come from; deleted ones move to **Deleted Workshop models** until restored. A package can instead install as the player's own models (demo packs). Exporting needs a native release that includes package export; installing works with the current one. [How packages work](docs/WORKSHOP_PACKAGES.md).
 
-## Limitation
-
-This project fits Windows x64 GMod and Linux GMod (the x86-64 branch; see [docs/LINUX.md](docs/LINUX.md) for what differs there). Character models draw with GMod's multicore rendering; previews and legacy `mmdhl_ragdoll` entities switch to `mat_queue_mode 0` while they draw (`mmdhl_force_immediate_rendering 1` keeps the old single-threaded behaviour for every model). Physics performance was optimized but might still be slow on slow computers, thus there is not a frame-rate guarantee.
-
 ## Build and verify
 
-Requirements: Python 3, VS 2022 C++ Build Tools, Windows SDK/CMake, and the supported GMod installation. See Action for details.
-
-Linux packages build in the manylinux_2_28 container (glibc 2.28, GCC 14), as the Action does; the `-vulkan` and `-opengl` packages land in `dist/`:
-
-```bash
-docker run --rm -v "$PWD:/src" -w /src quay.io/pypa/manylinux_2_28_x86_64:2026.10.09-1 scripts/build-linux.sh linux64
-```
-
-A build with the system compiler (GCC 11 or newer; `python3 scripts/bootstrap.py`, `python3 scripts/patch-bullet-threading.py`, `python3 scripts/build-icu.py --platform linux64`, then CMake, and `scripts/build-dxvk-linux.sh` for the renderer) works for development, but its files need the build machine's glibc.
+For a development build use Python 3.12, VS 2022 C++ Build Tools, the Windows SDK and CMake. The [release guide](docs/RELEASE.md) describes the Linux container, [active ragdoll module](active/README.md), installer checks, staging and Defender scans. The [package workflow](.github/workflows/package.yml) builds all four downloads.
 
 ```powershell
+python -m pip install lupa==2.8
+python scripts/check-i18n.py
+python scripts/check-lua-tests.py
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DMMDHL_POLICY_OUTPUT=$PWD/build/native_policy.lua"
 ./scripts/build.ps1
-./scripts/game-start.ps1 -Visible
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Use a dedicated test copy for interactive acceptance. The test tools write settings and development files into that copy. The commands below run in a test session you started.
+
+```powershell
 python scripts/prepare-acceptance.py
 python scripts/test-carrier.py
 python scripts/test-native-anatomy.py
@@ -87,5 +89,6 @@ python scripts/test-native-stability.py cycles
 ./scripts/game-stop.ps1
 ```
 
+## Licenses
 
-Project code is MIT except the MPL-2.0 synchronization/reference files identified in [THIRD_PARTY.md](THIRD_PARTY.md). The binary module packages carry the applicable license notices in `GarrysMod/bin/win64/LICENSES` (Linux: `GarrysMod/garrysmod/lua/bin/LICENSES`); their source is this repository. No user models, corpus textures, MMD executable or engine DLLs are distributed.
+The project code is MIT with [third-party exceptions](THIRD_PARTY.md), including MPL-2.0 code. The separate active ragdoll module is GPL-3.0-only. The [Workshop recordings](licenses/WORKSHOP-SOUNDS.md) have their own terms. The public `addon.gma` and GitHub downloads exclude the recordings.

@@ -6,6 +6,12 @@ or `CLAUDE.md`. Written from the code, the full git history of this repository a
 predecessors, and verified against `main` @ `9e02a27` (release 2.3.0, 2026-10-16). When the code
 and this guide disagree, the code wins: fix the guide in the same commit.
 
+## Current distribution
+
+Read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md) first.
+They supersede the 2.3 layout, names and publishing steps in the original chapters. Keep the
+source paths used by the tests independent of the private mount paths built for players.
+
 ## Chapters
 
 | Chapter | Covers | Read it when |

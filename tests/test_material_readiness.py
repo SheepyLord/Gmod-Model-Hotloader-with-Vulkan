@@ -100,7 +100,9 @@ function CreateMaterial(name,shader,params)
  mat.initialTranslucent=mat.initialTranslucent or params['$translucent_material']~=nil
  return mat
 end
-mmdhl={native=NATIVE,assets={asset=INFO},Decode=function(v) return v end,
+GetConVar=function() return nil end
+NATIVE.RenderStats=function() return {fixedFunctionRemix=false} end
+mmdhl={InCache=function(path) return file.Exists('mmd_hotloader/'..path,'DATA') end,native=NATIVE,assets={asset=INFO},Decode=function(v) return v end,
  L=function(key,vars) return key..':'..(vars and vars.path or '') end,
  GetAsset=function() return 'asset' end, GetInstance=function(ent) return ent.MMDHLClientInstance end,
  IsMMD=function() return true end, PresentationSuppressed=function() return false end,

@@ -293,11 +293,11 @@ mmdhl.UI={metrics=function() return function(n) return n end,{Body='b',Small='s'
  button=function(parent,text,cb) local p=parent:Add('DButton') p.text=text p.DoClick=cb return p end,
  checkbox=function(parent,text) local p=parent:Add('DCheckBoxLabel') p.text=text return p end}
 QUERIES={} Derma_Query=function(text,title,yes,accept) QUERIES[#QUERIES+1]=text accept() end
-GRANTS={enabled=true,grants={{id='0123456789abcdef',requester='HUD Maker',folder='~\\Documents\\HUD',created=1,used=1700000000}}}
+GRANTS={enabled=true,grants={{id='0123456789abcdef',place='HUD',created=1,used=1700000000}}}
 assert(COMMANDS.mmdhl_file_access,'no console command')
 COMMANDS.mmdhl_file_access()
 local frame=mmdhl.FileAccess.manager assert(frame and frame.kind=='DFrame')
-local list=find('DListView') assert(#list.lines==1 and list.lines[1].values[1]=='HUD Maker' and list.lines[1].values[2]=='~\\Documents\\HUD' and list.lines[1].grant=='0123456789abcdef')
+local list=find('DListView') assert(#list.lines==1 and list.lines[1].values[1]=='HUD' and type(list.lines[1].values[2])=='string' and #list.lines[1].values[2]>0 and list.lines[1].grant=='0123456789abcdef')
 local box=find('DCheckBoxLabel',mmdhl.L'file_access.manage.enabled') assert(box.checked==true)
 find('DButton',mmdhl.L'file_access.manage.revoke').DoClick() assert(LAST('Revoke')[1]=='0123456789abcdef')
 find('DButton',mmdhl.L'file_access.manage.revoke_all').DoClick() assert(LAST('Revoke')[1]=='all' and QUERIES[1]==mmdhl.L'file_access.manage.revoke_all_confirm')

@@ -12,7 +12,7 @@ int main(int argc,char** argv){try{
  auto turn=btQuaternion(btVector3(0,1,0),.83f);
  if(btFabs(jiggleDirectionScale(quatRotate(turn,{1,0,0}),quatRotate(turn,{0,0,1}))-side)>1e-6f)throw std::runtime_error("Jiggle filter depends on character facing");
  // The default is capped at the lanes this machine has (CI runners have four).
- for(unsigned t:{1,2,4,8,32})if(automaticWorkerCount(t)!=std::min(t<=4?t:t-2,maximumWorkerCount()))throw std::runtime_error("Worker default mismatch");
+ for(unsigned t:{1,2,4,8,32})if(automaticWorkerCount(t)!=std::min(t<=4?t:std::min(t-2,8u),maximumWorkerCount()))throw std::runtime_error("Worker default mismatch");
  auto model=parse(readFile(argv[1]));model->materials.at(0).alpha=0;World host;
  auto id=host.create(model,{{"backend","source"},{"presentationDriven",true},{"secondaryBackend","cpu_mt_v2"},{"secondaryCollision",0}});
  auto& p=host.get(id);unsigned frame=0;double time=0;

@@ -7,6 +7,8 @@ namespace mmd {
 struct BroadphaseConfig {
  bool sap=false;
  bool leafDbvt=false;
+ // Bullet's sweep-and-prune can also keep a second tree for ray and box queries.
+ bool raycastTree=true;
  btVector3 minimum{-4000,-4000,-4000},maximum{4000,4000,4000};
  unsigned capacity=8192;
  // Fat-volume margin of the order-preserving `dbvt-fast` tree only; `dbvt`

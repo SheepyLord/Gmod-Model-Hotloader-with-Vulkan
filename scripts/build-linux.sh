@@ -36,5 +36,6 @@ ctest --test-dir "$build" --output-on-failure -j"$(nproc)"
 # the release record, so native_policy.lua knows the renderer the package installs.
 renderer=build-dxvk-$platform
 scripts/build-dxvk-linux.sh "$build/vendor/glslang/StandAlone/glslang"
-"$python" scripts/native_manifest.py --bin "$build/bin" --output "$build/native_policy.lua" --renderer "$renderer"
+"$python" scripts/build-active.py --bin "$build/bin" --test
+"$python" scripts/native_manifest.py --active --bin "$build/bin" --output "$build/native_policy.lua" --renderer "$renderer"
 "$python" scripts/package-dropin.py --bin "$build/bin" --renderer "$renderer" ${name:+--name "$name"}

@@ -25,7 +25,7 @@ function token(key) return mmdhl.I18n.Token(key) end
 A,B,C,U=string.rep('a',64),string.rep('b',64),string.rep('c',64),string.rep('f',64)
 RIG=string.rep('d',32)
 SOURCE={['rigs/'..RIG..'/rig.json']=string.rep('r',500)}
-for _,id in ipairs({A,B,C,U}) do SOURCE['assets/'..id..'/manifest.json']=string.rep('m',1000) SOURCE['assets/'..id..'/model.bin']=string.rep(id:sub(1,1),70000) end
+for _,id in ipairs({A,B,C,U}) do SOURCE['assets/'..id..'/materials-v5.gma']='mat' SOURCE['assets/'..id..'/manifest.json']=string.rep('m',1000) SOURCE['assets/'..id..'/model.bin']=string.rep(id:sub(1,1),70000) end
 -- A server and a client realm; messages arrive in order 40 ms after sending.
 -- Messages to players other than the client's are kept in w.others.
 function world(options)
@@ -36,6 +36,7 @@ function world(options)
   local e={SERVER=server,CLIENT=not server,_hooks={},_receive={},_files={},_written={},_exports={},_imports={},_seq=0,
    manifests={},registered={},unregistered={},refreshed=0,withdrawnProps={},withdrawCalls=0,sentRegistrations=0}
   setmetatable(e,{__index=_G})
+  e.isfunction=function(v) return type(v)=='function' end
   e.RealTime=function() return NOW end e.SysTime=function() return NOW end
   e.IsValid=function(v) return v~=nil and not v.gone end
   e.istable=function(v) return type(v)=='table' end e.isnumber=function(v) return type(v)=='number' end e.isstring=function(v) return type(v)=='string' end
@@ -51,7 +52,8 @@ function world(options)
   e.hook={Add=function(event,name,f) e._hooks[event]=e._hooks[event] or {} e._hooks[event][name]=f end,Remove=function(event,name) if e._hooks[event] then e._hooks[event][name]=nil end end,
    Run=function(event,...) if event=='MMDHL.ShareProgress' then return end for _,f in pairs(e._hooks[event] or {}) do f(...) end end}
   e.concommand={Add=function() end}
-  e.mmdhl={L=server and mmdhl.I18n.Token or mmdhl.L,Localize=mmdhl.Localize,I18n=mmdhl.I18n,actorRegistrations={},
+  e.mmdhl={InCache=function(path) return e.file.Exists('mmd_hotloader/'..path,'DATA') or e._files[path]~=nil end,RigBrief=function(key) if key==RIG then return {asset=A,key=key,role='citizen'},1 end end,SaveRigIndex=function() end,CacheFile=function(path) return e.file.Size('mmd_hotloader/'..path,'DATA'),e.stamp or 1 end,
+   CacheSize=function(path) return e.file.Size("mmd_hotloader/"..path,"DATA") end,L=server and mmdhl.I18n.Token or mmdhl.L,Localize=mmdhl.Localize,I18n=mmdhl.I18n,actorRegistrations={},
    Decode=function(s,err) if s==nil then return nil,err end return decode(s) end,
    IsLoadableRig=function() return false end,
    RegisterActor=function() e.registered[#e.registered+1]=true end,
@@ -59,7 +61,7 @@ function world(options)
    NewerActor=function() end,
    UnregisterAsset=function(id) e.unregistered[#e.unregistered+1]=id end,
    LoadAsset=function(id,cb) if w.holdLoads then w.loads[#w.loads+1]=cb else cb({name='Loaded '..id:sub(1,1)}) end end,
-   library={Refresh=function() e.refreshed=e.refreshed+1 end},
+   library={Relist=function() e.refreshed=e.refreshed+1 end,Refresh=function() e.refreshed=e.refreshed+1 end},
    props={ValidID=function(id) return #id==64 end,CanUse=function() return true end,Load=function() end,SendCollision=function() end,RefreshRender=function() end,
     library={Refresh=function() end,Withdraw=function(ids) e.withdrawCalls=e.withdrawCalls+1 for _,id in ipairs(ids) do e.withdrawnProps[#e.withdrawnProps+1]=id end end}}}
   local native={} e.mmdhl.native=native
@@ -77,7 +79,15 @@ function world(options)
   end
   function native.SharedFileMatches(path,size) return e._files[path]~=nil and #e._files[path]==size and e._files[path]==SOURCE[path] end
   function native.StartSharedExport(path,size) assert(e._files[path] and #e._files[path]==size,'export of '..path) e._seq=e._seq+1 e._exports[e._seq]={bytes=string.rep('h',80)..e._files[path],ready=NOW+.04} return e._seq end
-  function native.GetSharedExportSize(id) local x=assert(e._exports[id]) if NOW<x.ready then return 0 end return #x.bytes end
+  function native.StartSharedMaterialBuild(asset)
+   local path='assets/'..asset..'/materials-v5.gma'
+   e._seq=e._seq+1 e._exports[e._seq]={path=path,bytes=assert(SOURCE[path]),ready=NOW+.05} return e._seq
+  end
+  function native.GetSharedExportSize(id)
+   local x=assert(e._exports[id]) if NOW<x.ready then return 0 end
+   if x.path then e._files[x.path]=x.bytes end
+   return #x.bytes
+  end
   function native.ReadSharedExport(id,offset,count) return e._exports[id].bytes:sub(offset+1,offset+count) end
   function native.ReleaseSharedExport(id) e._exports[id]=nil end
   function native.BeginSharedFile(path,size,digest,wire) e._seq=e._seq+1 e._imports[e._seq]={path=path,bytes=''} return e._seq end
@@ -167,9 +177,10 @@ NOW=NOW+5
 for i,p in ipairs({p2,p3,p4,p5}) do assert(w.ask(p,'request_prop',string.rep(tostring(i),64))[1]=='offer') end
 r=w.ask(p6,'request_prop',string.rep('9',64)) assert(r[1]=='error' and r[3]==throttled and count()==6,'a fifth manifest in one second')
 NOW=NOW+1.01 assert(w.ask(p6,'request_prop',string.rep('9',64))[1]=='offer' and count()==7)
--- Kept manifests end after a minute, with an approval change or a resized file.
-NOW=NOW+61 assert(w.ask(p1,'request',A)[1]=='offer' and count()==8,'a manifest was kept over a minute')
-NOW=NOW+1.01 assert(w.ask(p1,'request',A)[1]=='offer' and count()==8)
+-- Unchanged entries stay warm. Size, last write time or revoked approvals invalidate them.
+NOW=NOW+61 assert(w.ask(p1,'request',A)[1]=='offer' and count()==7,'an unchanged manifest was rehashed')
+w.server.stamp=2
+NOW=NOW+1.01 assert(w.ask(p1,'request',A)[1]=='offer' and count()==8,'a same-size edit kept an old hash')
 w.server.mmdhl.ApproveAsset(w.admin,C,'C')
 NOW=NOW+1.01 assert(w.ask(p1,'request',A)[1]=='offer' and count()==9,'a manifest outlived an approval change')
 w.server._files['assets/'..A..'/model.bin']=string.rep('a',70001)
@@ -193,9 +204,9 @@ assert(catalog()==2 and w.server.sentRegistrations==1,'the catalog lists approve
 assert(#w.server.registered==0 and #w.server._written==0,'the catalog registered actors or rewrote approved.json')
 assert(catalog()==0 and #w.others==0 and w.server.sentRegistrations==1,'a second catalog within 5 s')
 NOW=NOW+5 assert(catalog()==2 and w.server.sentRegistrations==2)
--- An approval broadcasts the catalog without registering anything again.
+-- An approval announces just the new asset without sending every actor again.
 w.server.mmdhl.ApproveAsset(w.admin,C,'C')
-assert(#w.server.registered==0 and #w.server._written==1 and w.server.sentRegistrations==3)
+assert(#w.server.registered==0 and #w.server._written==1 and w.server.sentRegistrations==2)
 ''')
 print('PASS: the catalog is rate limited per peer and only sends')
 

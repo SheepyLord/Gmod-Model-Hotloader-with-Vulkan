@@ -35,7 +35,10 @@ local function moduleLoaded() local s=M.GetInstallationStatus() return not (s an
 -- An outdated release still runs: the update reminder speaks for it, so its warning is
 -- listed but never pending, and the server's is for its administrator (installation window).
 -- So is the warning of a compatibility policy newer than the binary while an update is known.
-local function covered(v,update) return v.code=='outdated_release' or (v.code=='compatibility_fallback' and istable(update)) end
+-- A new game build without a profile is informational. Keep its diagnostic
+-- in the console and installation details. Actual failed checks still alert.
+local function informational(v) return v.warning and v.code=='game_unverified' end
+local function covered(v,update) return informational(v) or v.code=='outdated_release' or (v.code=='compatibility_fallback' and istable(update)) end
 -- A server's files this addon does not know are its administrator's business: the
 -- installation window lists them, the banner and the notice do not. The listen-server
 -- host (or single player) is that administrator and runs the server's files in its own
@@ -55,13 +58,13 @@ local function messages(detailed)
   elseif not detailed and ((not v.warning and downloadable[v.code]) or (ownRefused and runsAnyway(v))) then binary=true
   -- Files this addon does not know (they run anyway) read as one line too.
   elseif not detailed and v.warning and v.identity then unknown=true
-  else result[#result+1]=describe(v) end
+  elseif detailed or not informational(v) then result[#result+1]=describe(v) end
  end
  for _,v in ipairs(server and server.issues or {}) do
   -- The host's server files join that line, unless the server's module did not load (its
   -- loader line speaks for them).
   if not detailed and v.warning and v.identity then unknown=unknown or not (serverOnly(v) or serverRefused)
-  elseif detailed or v.code~='outdated_release' then result[#result+1]=L('install.server_issue',{issue=describe(v)}) end
+  elseif detailed or (not informational(v) and v.code~='outdated_release') then result[#result+1]=L('install.server_issue',{issue=describe(v)}) end
   if not covered(v,server.update) and not serverOnly(v) then pending=pending+1 end
  end
  if misplaced then table.insert(result,1,misplaced) elseif binary then table.insert(result,1,L'install.binary_problem') elseif unknown then table.insert(result,1,L'install.binary_unrecognized') end

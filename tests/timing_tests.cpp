@@ -10,9 +10,61 @@ using namespace mmd;
 int main(int argc,char** argv){try{
  if(argc<2||argc>3)throw std::runtime_error("Pass the cloth fixture and optional broadphase");if(argc==3)setSecondaryBroadphaseDefault(argv[2]);auto model=parse(readFile(argv[1]));
  int checks=0;auto check=[&](bool ok,const char* name){if(!ok)throw std::runtime_error(name);++checks;std::cout<<"PASS "<<name<<"\n";};
+ {
+  nanoem_rsize_t count=0;
+  const auto source=nanoemModelGetAllVertexObjects(model->source,&count);
+  bool same=count==model->vertices.size();
+  for(size_t i=0;i<count&&same;i++){
+   const auto* extra=nanoemModelVertexGetAdditionalUV(source[i],0);
+   const std::array<float,2> expected=extra?std::array<float,2>{extra[0],extra[1]}:std::array<float,2>{};
+   same=model->vertices[i].uv1==expected;
+  }
+  check(same,"the smaller CPU vertex keeps both displayed components of the first additional UV set");
+ }
  alignas(16) float upload[16]{};DrawVertex v{};v.x=1;v.y=2;v.z=3;v.nx=4;v.ny=5;v.nz=6;v.u=7;v.v=8;v.tx=9;v.ty=10;v.tz=11;v.tw=-1;
  streamSourceVertex(upload,v);_mm_sfence();uint32_t color;std::memcpy(&color,upload+6,4);
  check(upload[0]==1&&upload[3]==4&&upload[4]==5&&upload[5]==6&&color==0xffffffff&&upload[7]==7&&upload[8]==8&&upload[9]==9&&upload[10]==10&&upload[11]==11&&upload[12]==-1&&upload[13]==0&&upload[14]==0&&upload[15]==0,"streamed Source vertex layout preserves positions, normals, UVs, tangents and color");
+ {
+  // Source may supply a dummy pointer for an absent field. A diagnostic
+  // offset is valid only if the field advances with and fits inside a vertex.
+  unsigned char vertex[64]{},dummy[16]{};
+  check(vertexFieldOffset(vertex,vertex+12,36,36,12)==12&&vertexFieldOffset(vertex,vertex+24,36,36,4)==24&&
+        vertexFieldOffset(vertex,vertex+28,36,36,8)==28&&vertexFieldOffset(vertex,vertex+36,64,64,16)==36,
+        "active vertex fields report their exact byte offsets");
+  check(!vertexFieldOffset(vertex,dummy,36,0,16)&&!vertexFieldOffset(vertex,nullptr,36,0,16)&&
+        !vertexFieldOffset(vertex,vertex+36,36,36,16)&&!vertexFieldOffset(vertex,vertex+28,36,36,12)&&
+        !vertexFieldOffset(vertex,vertex+24,36,0,4)&&!vertexFieldOffset(vertex+8,vertex,36,36,4)&&
+        !vertexFieldOffset(vertex,vertex+16,36,36,0)&&!vertexFieldOffset(vertex,vertex+16,-1,-1,4),
+        "unused, unrelated and out-of-range vertex fields report zero");
+ }
+ {
+  // The fixed-function material reads nine words, including colour, even when
+  // the engine requests a padded stride. Test every tail after the last group
+  // of four, a whole dirty span, a non-sequential gather and both guard words.
+  std::vector<DrawVertex> verts(997);std::vector<unsigned> ids(8195);
+  uint32_t bits=1;
+  for(auto& vert:verts){
+   uint32_t words[16];
+   for(auto& word:words){bits=1664525u*bits+1013904223u;word=bits;}
+   std::memcpy(&vert,words,sizeof vert);
+  }
+  for(size_t i=0;i<ids.size();i++)ids[i]=unsigned((i*87)%verts.size());
+  bool intact=true;
+  for(unsigned stride:{9u,12u})for(unsigned count:{0u,1u,2u,3u,4u,5u,6u,7u,8191u,8192u,8193u,8194u,8195u}){
+   std::vector<float> words(size_t(count)*stride+12,-2.f);
+   auto* dst=words.data()+1;
+   while(reinterpret_cast<uintptr_t>(dst)%16)++dst;
+   if(stride==9)streamFixedVertices(dst,std::span<const unsigned>(ids).first(count),verts);
+   else for(unsigned i=0;i<count;i++)streamPaddedFixedVertex(dst+i*stride,verts[ids[i]]);
+   _mm_sfence();
+   intact&=dst[-1]==-2.f&&dst[count*stride]==-2.f;
+   for(unsigned i=0;i<count;i++){
+    intact&=std::memcmp(dst+i*stride,&verts[ids[i]],36)==0;
+    for(unsigned j=9;j<stride;j++)intact&=dst[i*stride+j]==0.f;
+   }
+  }
+  check(intact,"fixed-function uploads retain all 36 requested bytes without touching adjacent vertices");
+ }
  {
   // Compressed common vertex: positions, colour and UV bit-exact at their offsets;
   // normal and tangent survive Source's UBYTE4 encode and shader decode closely.
@@ -33,6 +85,52 @@ int main(int argc,char** argv){try{
  check(exact,"batched material ranges preserve every triangle and vertex index in order");
  bool bounded=true;for(auto& chunk:topology.chunks)bounded=bounded&&chunk.vertices.size()<=32760&&chunk.indices.size()<=60000&&chunk.indices.size()%3==0;
  check(bounded,"shared render chunks stay within Source vertex and index limits");
+ // A reused lookup may contain slots from any preceding model or part. Compare
+ // the exact local numbering, winding and draw order to an independent map.
+ {
+  PartTopologyScratch scratch;
+  Model m;m.vertices.resize(54000);m.bones.resize(127);
+  for(unsigned i=0;i<m.vertices.size();++i){
+   m.vertices[i].bones={int(i%127),int(i%11),-1,int(i%127)};
+   m.indices.push_back(i);m.indices.push_back((i*11)%177);m.indices.push_back((i*43)%54000);
+  }
+  bool same=true,covered=true;
+  for(unsigned count:{54000u,18000u,3u,0u})for(bool reverse:{false,true})for(unsigned divisor:{1u,3u,23u})for(bool ids:{false,true}){
+   const unsigned first=reverse?12003u:0u;
+   auto keep=[&](unsigned t){return t%divisor==0;};
+   auto chunk=scratch.build(m,first,count,reverse,ids,keep);
+   std::unordered_map<unsigned,unsigned short> map;
+   DrawChunk expected;
+   for(unsigned at=first;at<first+count;at+=3)if(keep(at/3)){
+    if(ids)expected.triangles.push_back(at/3);
+    for(unsigned k=0;k<3;k++){
+     const auto index=m.indices[at+(reverse?2-k:k)];
+     auto [entry,added]=map.emplace(index,static_cast<unsigned short>(expected.vertices.size()));
+     if(added)expected.vertices.push_back(index);
+     expected.indices.push_back(entry->second);
+    }
+   }
+   same&=chunk.indices==expected.indices&&chunk.vertices==expected.vertices&&chunk.triangles==expected.triangles;
+   for(size_t start=0;start<chunk.vertices.size();start+=8192){
+    const auto vertices=std::span<const unsigned>(chunk.vertices).subspan(start,std::min<size_t>(8192,chunk.vertices.size()-start));
+    std::set<unsigned> all;for(auto i:vertices)for(int b:m.vertices[i].bones)if(b>=0)all.insert(unsigned(b));
+    covered&=scratch.spanBones(m,vertices)==std::vector<unsigned>(all.begin(),all.end());
+   }
+  }
+  check(same,"part chunks keep triangle order, first-use numbering and winding across filters and reused slots");
+  check(covered,"part chunks retain the same sorted unique bone lists in every upload span");
+  Snapshot pose;pose.boneChanged={91,3,30,4};pose.allChanged=10;
+  check(!spanNeedsUpload(30,pose,{1,2,3})&&spanNeedsUpload(29,pose,{1,2,3})&&
+        spanNeedsUpload(9,pose,{1,3})&&spanNeedsUpload(91,pose,{4}),
+        "an upload uses only its own slot stamp, the last complete change and that span's bones");
+  Model smaller;smaller.vertices.resize(2);smaller.indices={1,0,1};
+  auto all=[](unsigned){return true;};auto small=scratch.build(smaller,0,3,false,true,all);
+  check(small.vertices==std::vector<unsigned>{1,0}&&small.indices==std::vector<unsigned short>{0,1,0},
+        "a smaller model can reuse the lookup after a large model");
+  auto refused=[&](unsigned count){try{scratch.build(smaller,0,count,false,true,all);}catch(const std::exception&){return true;}return false;};
+  bool invalid=refused(2)&&refused(6);smaller.indices[0]=2;
+  check(invalid&&refused(3),"an invalid range or index is refused even when a larger lookup is available");
+ }
  std::atomic<int> jobs=0;parallelFor(16,1,[&](size_t a,size_t b){for(size_t i=a;i<b;i++)parallelFor(31,1,[&](size_t x,size_t y){jobs+=int(y-x);});});check(jobs==16*31,"nested task groups complete every chunk without lost wakeups");
  bool caught=false;try{parallelFor(50,1,[](size_t a,size_t){if(a==17)throw std::runtime_error("task error");});}catch(...){caught=true;}check(caught,"worker exceptions return across the frame barrier");
  std::vector<btVector3> reference;
@@ -99,6 +197,41 @@ int main(int argc,char** argv){try{
   for(size_t i=0;i<p.skin.size();i++)p.skin[i]=btTransform(btQuaternion(btVector3(1,2,3).normalized(),float(i)*.17f),btVector3(float(i),2,-1));
   p.publish(0);double error=0,normalError=0;for(size_t i=0;i<model->vertices.size();i++){auto expected=p.placement*(toSource(skinPosition(model->vertices[i],p.skin))*p.scale)/Inch;auto& d=p.snapshot->vertices[i];error=std::max(error,double((expected-btVector3(d.x,d.y,d.z)).length()));auto normal=p.placement.getBasis()*toSource(skinNormal(model->vertices[i],p.skin));normal.normalize();normalError=std::max(normalError,double((normal-btVector3(d.nx,d.ny,d.nz)).length()));}
   check(error<1e-4&&normalError<1e-4,"optimized BDEF/SDEF/QDEF palette preserves scalar positions and normals");
+ }
+ // One group of each partial packet size. Padding must contribute neither
+ // vertices nor bounds. Different normals and tangent signs expose swapped
+ // lanes, and the UVs and colour sit directly between the fields written.
+ {
+  size_t at=0;
+  for(int length=1;length<8;length++)for(int j=0;j<length;j++,at++){
+   auto& v=model->vertices.at(at);v.type=NANOEM_MODEL_VERTEX_TYPE_BDEF2;
+   v.bones={length%4,length/4,-1,-1};v.weights={.3f,.7f,0,0};
+   v.position={float(at)*.25f+20,4,-2};
+   v.normal=btVector3(.05f*float(at),1,.33f).normalized();
+   model->tangents[at]=v.normal.cross(btVector3(1,0,0)).normalized();
+   model->tangentSigns[at]=at%2?1.f:-1.f;
+   v.uv={float(at)*.03f,.75f};v.uv1={.25f,float(at)};v.edge=float(at)*.125f;
+  }
+  model->invalidateSkinLayout();
+  p.placement.setOrigin(btVector3(50,100,150));p.publish(1);
+  const auto& s=*p.snapshot;
+  btVector3 lo(BT_LARGE_FLOAT,BT_LARGE_FLOAT,BT_LARGE_FLOAT),hi=-lo;
+  bool fields=true;
+  for(size_t i=0;i<s.vertices.size();i++){
+   const auto& d=s.vertices[i];const auto& v=model->vertices[i];
+   btVector3 point(d.x,d.y,d.z);lo.setMin(point);hi.setMax(point);
+   auto frame=skinFrame(v,p.skin,model->tangents[i]);
+   auto normal=p.placement.getBasis()*toSource(frame.normal);
+   auto tangent=p.placement.getBasis()*toSource(frame.tangent);
+   tangent-=normal*normal.dot(tangent);tangent.normalize();
+   fields&=(point-p.placement*(toSource(frame.position)*p.scale)/Inch).length()<.002f
+        &&(btVector3(d.nx,d.ny,d.nz)-normal).length()<1e-5f
+        &&(btVector3(d.tx,d.ty,d.tz)-tangent).length()<1e-5f
+        &&d.tw==-model->tangentSigns[i]&&d.color==0xffffffffu&&d.u==v.uv[0]&&d.v==v.uv[1]
+        &&d.extra0==v.uv1[0]&&d.extra1==v.uv1[1]&&d.edge==v.edge;
+  }
+  check(fields,"partial skinning packets preserve each vertex position, normal, tangent and static fields");
+  check(s.minimum==lo&&s.maximum==hi,"skinning bounds contain the drawn points exactly without the padding");
  }
  shutdownJobs();std::cout<<checks<<" timing/scheduler checks passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<"\n";shutdownJobs();return 1;}}

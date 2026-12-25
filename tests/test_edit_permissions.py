@@ -94,6 +94,7 @@ DUPES={} duplicator={RegisterEntityClass=function(class,f) DUPES[class]=f end}
 NATIVE_CARRIER=false GetConVar=function() return {GetBool=function() return NATIVE_CARRIER end} end
 APPROVED={} CREATED=0 NATIVE_SPAWNS=0
 mmdhl={cleanupGeneration=0}
+mmdhl.OwnsEntity=function(p,e) return e:GetCreator()==p end
 mmdhl.native={RequestAsset=function() return true end,AssetInfo=function() return {name='A'} end,GetBounds=function() return {center={0,0,0}} end,
  CreateInstance=function() CREATED=CREATED+1 return 100+CREATED end,DestroyInstance=function() end,SetState=function() end}
 mmdhl.Decode=function(v,err) return v,err end
@@ -111,7 +112,8 @@ server.execute(read('addon/lua/mmdhl/server.lua'))
 server.execute(r'''
 local p={AddCleanup=function() end}
 local OLD,NEW=string.rep('a',64),string.rep('b',64) APPROVED[OLD]=true
-local ent={class='mmdhl_ragdoll',instance=7,MMDOptions={}}
+local ent={class='mmdhl_ragdoll',instance=7,MMDOptions={},GetCreator=function() return p end}
+gamemode={Call=function() return true end}
 function ent:GetClass() return self.class end function ent:GetInstance() return self.instance end function ent:SetInstance(h) self.instance=h end
 function ent:SetAsset(id) self.asset=id end function ent:GetFrozen() return false end function ent:IsPlayer() return false end
 Entity=function() return ent end
@@ -130,7 +132,11 @@ for _,native in ipairs({true,false}) do NATIVE_CARRIER=native
  assert(last('mmdhl_notice')[1]==mmdhl.I18n.Token('persistence.error.model_not_approved'))
 end
 APPROVED[OLD]=true
-NATIVE_CARRIER=true assert(paste() and NATIVE_SPAWNS==1,'an approved native dupe was refused')
+-- A native paste now schedules the ordinary spawn path and returns immediately.
+local spawn=mmdhl.Spawn
+mmdhl.Spawn=function(player,id,o,done) assert(player==p and id==OLD) done(mmdhl.SpawnNative(player,id,o)) end
+NATIVE_CARRIER=true assert(paste()==nil and NATIVE_SPAWNS==1,'an approved native dupe was refused')
+mmdhl.Spawn=spawn
 NATIVE_CARRIER=false assert(paste() and CREATED==2,'an approved legacy dupe was refused')
 ''')
 print('PASS: legacy replacement and dupes of both backends create nothing for a withdrawn model; approved ones still work')
@@ -156,6 +162,7 @@ meta.GetFlexWeight=function(e,i) return e.flex[i] or 0 end meta.SetFlexWeight=fu
 meta.EntIndex=function(e) return e.index end
 for _,name in ipairs({'GetMaterials','GetBodyGroups','GetNumBodyGroups','GetBodygroupCount','GetBodygroupName','FindBodygroupByName','SetBodyGroups'}) do meta[name]=function() end end
 mmdhl={rigs={}}
+isfunction=function(f) return type(f)=='function' end
 local rig={materials={},morphs={{native=-1,mmd=0},{native=0,mmd=1}}}
 for i=1,40 do rig.materials[i]={name='part '..i,path='part_'..i} end
 mmdhl.IsMMD=function() return true end mmdhl.GetRig=function() return rig end

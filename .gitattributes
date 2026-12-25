@@ -3,3 +3,6 @@
 patches/**/*.patch -text
 # Unified diff context prefixes intentionally contain leading/trailing space.
 integrations/*.patch -text -whitespace
+# Keep the public domain LZMA SDK source formatting intact.
+native/hands/lzma/*.[ch] -text -whitespace
+native/hands/lzma/LICENSE -text

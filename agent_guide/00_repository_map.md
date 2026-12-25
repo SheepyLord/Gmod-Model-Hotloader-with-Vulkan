@@ -1,5 +1,7 @@
 # 00 — Repository map
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Snapshot: `main` at `9e02a27` ("Approve and recommend native release 2.3.0"), release label `2.3.0`.
 Paths are repo-relative. Target abbreviations: **RT** `mmd_runtime` (shared lib) · **WK** `mmdhl_worker` ·
 **CL/SV** `mmdhl_client`/`mmdhl_server` (game modules) · **PC/PI** `mmdhl_props_core`/`mmdhl_props_import` ·
@@ -124,8 +126,8 @@ Paths are repo-relative. Target abbreviations: **RT** `mmd_runtime` (shared lib)
 | `library.lua`, `ui.lua`, `entity_editor.lua`, `bodygroups.lua` | C | Library model, window, entity editor, bodygroup presets |
 | `instances.lua`, `client_ragdolls.lua`, `player_copies.lua`, `first_person.lua` | C | Instance handles, local corpses, first-person-body addon copies, first person |
 | `sharing.lua`, `scene_sharing.lua`, `workshop.lua` | S | Model transfers; shared collision scene; Workshop packages |
-| `secondary_backend.lua`, `secondary_collision.lua`, `settings.lua` | S | Solver list (`cpu_mt_v2`, `gpu_vulkan`, `reference`…), collide-with bits, default ConVars |
-| `physics_settings.lua`, `physics_lod.lua`, `performance.lua` | C | Tuning ConVars, LOD, opt-in perf HUD |
+| `secondary_backend.lua`, `secondary_collision.lua`, `settings.lua`, `server_settings.lua` | S | Solver list (`cpu_mt_v2`, `gpu_vulkan`, `reference`…), collide-with bits, default ConVars, server settings in the spawn menu (`mmdhl_server_setting`) |
+| `physics_settings.lua`, `physics_lod.lua`, `secondary_water.lua`, `performance.lua` | C | Tuning ConVars and settings rows (tab and Utilities), LOD, water levels for buoyancy, opt-in perf HUD |
 | `physics_reset.lua`, `faceposer.lua`, `native_tools.lua`, `persistence.lua` | S | Reset, Face Poser, stool bones/eyes, dupes/saves |
 | `collision_editor.lua`, `file_access.lua` | C | Collision inspector; `mmdhl.FileAccess` + `hook 'MMDHL.RequestUserFile'` |
 | `physics_editor.lua` → `physics_profile.lua` (S), `physics_editor_ui.lua` (C) | S | Ragdoll physics editor |
@@ -170,7 +172,7 @@ Use: **B** build · **CI** workflow · **R** release · **G** Windows owned game
 
 ## 7. `tests/`
 - **CTest C++**: `tests/*.cpp`, `tests/props/native_tests.cpp` (+ `tests/props/*_tests.hpp`); 36 `add_test` (35 Windows, 34 Linux) — list in 07. Helpers `test_platform.hpp`, `wide_main.hpp`, `crash_report.hpp`, `contact_fixture.hpp`. Built, not registered: `retarget_probe.cpp`, `physics_parameters.cpp`, `physics_profile.cpp` (`mmdhl_profile`), `nanoem_replay.cpp` (`mmdhl_replay`), `skinning_analysis.cpp`, `vulkan_compare.cpp` (Win).
-- **Offline Python/lupa**: `tests/test_*.py` (49; real addon Lua against simulated games; helpers `lua_source.py`, `lua_i18n.py`) via `scripts/check-lua-tests.py`, which skips `test_native_installer.py` (needs `build/bin/Release` + pwsh).
+- **Offline Python/lupa**: `tests/test_*.py` (56; real addon Lua against simulated games; helpers `lua_source.py`, `lua_i18n.py`) via `scripts/check-lua-tests.py`, which skips `test_native_installer.py` (needs `build/bin/Release` + pwsh).
 - **In-game probes**: `tests/game/*.lua` (27), run by `gamectl.py --file` or `test-*.py` in an owned session (most assert `MMDHL_DEBUG_TOKEN`).
 - **Fixtures**: `fixtures.py` output (`cloth21.pmx`, `native-*.pmx/.pmd`, `corrupt-*.pmx`, `cutout-*.png`, `checker.dds`; CC0 `LICENSE.txt`); `bonemap/rules.json` (make-bonemap-fixtures.py), `slots.json` (`mmdhl_character_import_tests --write-slots`), `proposal.json` (`mmdhl_torso_tests --record-window`); `physics/golden.json` (Win) + `golden-linux64.json` (`mmdhl_physics_profile_tests --record`, only for a deliberate fit change), `canonical_cases.json`, `hl2_citizen_phy.txt`; `props/cube.*`, `colors.png`. `tests/v2-assets.json`: private acceptance assets by hash.
 

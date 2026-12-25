@@ -1,5 +1,7 @@
 # 04 — Physics: secondary motion, solver backends, ragdoll `.phy` profiles
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 For AI agents changing physics code. Verified against `main` @ `9e02a27` (2.3.0). Code wins
 over `docs/` (contradictions in §18). "(unverified)" = not checked in code or not runnable offline.
 
@@ -52,6 +54,7 @@ Constants in `secondary.cpp`: `TickSeconds=1/60`, `MaxStepsPerInput=4`, `MaxAsyn
 `PresentHistoryDepth=5`; debt cap 0.25 s. While `accumulator>=h && steps<4`:
 1. async: after the first step, stop if the job ran >30 ms (debt kept);
 2. blend the queued Source inputs to the tick time; `evaluateSkin`; `follow`/`followSoft`;
+   `applyWater` (buoyancy, §11);
 3. `nanoemStepFixed` = `stepSimulation(h,0,h)` + sparse-SDF GC (Bullet never substeps). Tick
    callbacks: `beginFollowers` puts followers at the previous pose with start→end velocity,
    `endFollowers` snaps them to the target (removes nanoem's one-tick lead, §12);
@@ -233,6 +236,26 @@ Carrier bodies follow `CarrierBodyNames` (body i = solid i = PhysObj i; joint i'
 | `mmdhl_secondary_wait_ms` | 0 | `SetSecondaryWaitBudget` |
 | `mmdhl_lod_enabled/near/full/middle/cutoff/hidden_seconds/speed/angular_speed` | 1/300/1000/2000/4000/2/120/90 | `SetSecondaryQuality` |
 | `mmdhl_update_lod`, `mmdhl_smooth_stepped_poses`, `mmdhl_vrm_relative_damping` | 1, 1, 1 | pose rate LOD, `smoothPresentation`, springs |
+| `mmdhl_secondary_gravity_baseline`, `_gravity_override`, `_gravity_custom` | 600, 0, 9.81 | the `SetSecondaryTuning` gravity scale (below) |
+| `mmdhl_secondary_buoyancy`, `_buoyancy_strength`, `mmdhl_secondary_water_drag` | 0, 1.2, 2 | `SetSecondaryBuoyancy` (2.3.1); per character `SetSecondaryWater` |
+
+**Gravity** (Lua `mmdhl.SecondaryGravityScale`): sv_gravity (replicated: polled twice a second,
+client change callbacks do not run) over the baseline that counts as 9.81 m/s² (515/600/800), or
+`_gravity_custom`/9.81 while overridden, times the `_gravity` multiplier; defaults give exactly 1.
+The native scale is ±16 from 2.3.1 (`GetCapabilities().secondaryGravity`), 0–4 before (Lua clamps).
+nanoem multiplies the gravity it is given by 5 (`m_gravityFactor`); `applyTuning` also sets each
+dynamic body's gravity from the Bullet world, whose `setGravity` skips sleeping bodies.
+
+**Buoyancy** (`Secondary::applyWater`, before each tick's step): `secondary_water.lua` finds the
+water surface above the character's lowest bone with `util.PointContents` (4 Hz, only while
+`mmdhl_secondary_buoyancy` is on) and sends its Source height (`SetSecondaryWater(handle,
+height|nil)`, `Instance::waterHeight`); `Instance::waterPlane` gives the plane in simulation
+space (the poses' transform) and async inputs carry it. Per dynamic body the submerged fraction
+f = clamp((offset − n·centre + e)/2e), e the convex support along the normal; gravity × (1 −
+strength·f), velocity ÷ (1 + drag·f·h); a body leaving the water gets the world's gravity back.
+VRM springs: the gravity term × (1 − strength·f) and inertia ÷ (1 + drag·f·dt) per tail sphere
+(≥1 cm). Jiggle (accuracy 0) and soft bodies get none. Diagnostics: `submergedBodies`,
+`springBones.submergedJoints`, `waterLevel`.
 
 LOD (`mmdhl.PhysicsLODPolicy`): first person → paused; local player/`MMDHLFullPhysics`/fast
 motion → 1; ≤near or visible ≤full → 1; hidden ≥2 s or >cutoff → 4 paused; ≤middle → 2; else 4.
@@ -355,6 +378,7 @@ flowchart TD
 | Stretch / surface guards | `stabilizeJoints`, `External`, `contact_projection.hpp` | `secondary_stretch*`, `secondary_projection*` |
 | `.phy` fields / limits | `physics_profile.cpp` | `physics_profile.lua`, `canonical_cases.json`, versions, goldens |
 | Bullet/nanoem behaviour | `patch-bullet-threading.py`, `bootstrap.py` | THIRD_PARTY.md, `secondary_heavy_chain` |
+| Gravity scale, buoyancy | `physics_settings.lua` `SecondaryGravityScale`, `secondary_water.lua`, `Secondary::applyWater`, `SpringSystem::step` | `secondary_gravity_buoyancy`, `vrm_import_and_springs`, `test_secondary_gravity.py`, `test_secondary_water.py` |
 
 ## 16. Invariants — do not break
 
@@ -382,6 +406,9 @@ flowchart TD
 13. The owning thread keeps Bullet thread index 0 across pool rebuilds.
 14. DXVK's device: never destroy it or `vkDeviceWaitIdle` it, lock around submit/wait, destroy own
     objects before `Release`; quarantine memory of lost GPU work.
+15. Defaults stay byte-identical: the gravity scale is exactly 1 at sv_gravity 600 on the 600
+    baseline, and with buoyancy off, or the water below every body, no tick changes
+    (`secondary_gravity_buoyancy` compares positions bit for bit).
 
 ## 17. Tests
 
@@ -393,6 +420,7 @@ flowchart TD
 | `secondary_broadphase` | `mmdhl_broadphase_tests` | `dbvt-fast` pair order, SAP migration, per-thread config |
 | `presentation_timing`, `_control` | `mmdhl_timing` (cloth21) | FPS independence, resets, rewinds, marked teleports, stalls, stepped poses, nested groups |
 | `secondary_motion` | `mmdhl_motion_tests` | attachments, head compensation, buried reset (3 CPU backends) |
+| `secondary_gravity_buoyancy` | `mmdhl_buoyancy_tests` (native-chain) | scale/buoyancy ranges, water plane transform, buoyancy off or water below = dry bit for bit, floating, negative scale, sleeping chains take a new gravity (3 CPU backends) |
 | `secondary_projection{,_unaffected,_mass_ratio,_ground}`, `secondary_stretch{,_ground}` | `mmdhl_projection_tests`, `mmdhl_stretch_tests`, `mmdhl_stretch_ground_tests` | stretch/contact projection, defaults, mode changes |
 | `secondary_heavy_chain` | `mmdhl_heavy_chain_tests` | ~1e8-mass chains anchored |
 | `adaptive_physics_and_materials`, `adaptive_physics_nan_tails` | `mmdhl_quality_tests` | jiggle, tiers, suspend/resume, disabled |

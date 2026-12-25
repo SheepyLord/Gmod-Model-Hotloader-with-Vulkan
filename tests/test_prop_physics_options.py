@@ -188,8 +188,8 @@ IsValid=function(v) return v~=nil end
 timer={Simple=function() end}
 QUERIES={} Derma_Query=function(question,title,yes,apply) QUERIES[#QUERIES+1]=apply end
 CALLS={}
-mmdhl={library={Delete=function(ids,done) CALLS[#CALLS+1]='character:'..ids[1] done(true,'deleted') end},
- props={library={Delete=function(ids,done) CALLS[#CALLS+1]='static:'..ids[1] done(true,'deleted') end}}}
+mmdhl={library={Row=function() return {} end,Delete=function(ids,done) CALLS[#CALLS+1]='character:'..ids[1] done(true,'deleted') end},
+ props={library={Row=function() return {} end,Delete=function(ids,done) CALLS[#CALLS+1]='static:'..ids[1] done(true,'deleted') end}}}
 function panel(mode) return setmetatable({mode=mode,Models={GetSelected=function() return {{asset=string.rep('b',64)}} end},
  Refresh=function() end,SetStatus=function(self,m,err) self.status=m self.statusError=err end},{__index=PANEL}) end
 ''')

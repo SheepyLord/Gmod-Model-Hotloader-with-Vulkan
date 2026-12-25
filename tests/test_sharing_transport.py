@@ -19,7 +19,7 @@ local function scenario(upload,cancelFirst,corrupt,deriveFails)
  local paths={paths[1],paths[2],paths[3]}
  local original=source local source={} for p,b in pairs(original)do source[p]=b end
  local material='assets/'..asset..'/materials-v5.gma'
- if deriveFails~=nil then table.insert(paths,2,material);source[material]=string.rep('g',400123)end
+ if not upload then source[material]=string.rep('g',400123) end
  local now,mail,peers,peak=0,{},{},0
  local peer={IsAdmin=function()return true end,SteamID64=function()return 'test-admin'end}
  local function environment(server)
@@ -37,11 +37,13 @@ local function scenario(upload,cancelFirst,corrupt,deriveFails)
   e.hook={Add=function(n,id,f)e._hooks[n]=e._hooks[n] or {};e._hooks[n][id]=f end,Run=function()end}
   e.concommand={Add=function()end}
   -- Server text is a token; Localize renders it as the receiving client would.
-  e.mmdhl={L=server and mmdhl.I18n.Token or mmdhl.L,Localize=mmdhl.Localize,I18n=mmdhl.I18n,actorRegistrations={},Decode=function(s,err)return encoded[s],err end,LoadAsset=function(id,cb)cb({name='Fixture'})end,PublishActor=function()end,IsLoadableRig=function()return true end}
+  e.mmdhl={SaveRigIndex=function() end,CacheFile=function(path) return e.file.Size('mmd_hotloader/'..path,'DATA'),1 end,
+   CacheSize=function(path) return e.file.Size("mmd_hotloader/"..path,"DATA") end,L=server and mmdhl.I18n.Token or mmdhl.L,Localize=mmdhl.Localize,I18n=mmdhl.I18n,actorRegistrations={},Decode=function(s,err)return encoded[s],err end,LoadAsset=function(id,cb)cb({name='Fixture'})end,PublishActor=function()end,IsLoadableRig=function()return true end}
   local native={} e.mmdhl.native=native
-  function native.GetSharedManifest()
+  function native.GetSharedManifest(_,_,omitMaterials)
    local files,total={},0
    for i,p in ipairs(paths)do files[i]={path=p,size=#source[p],sha256=string.rep(tostring(i),64)};if p==material then files[i].derive='source_materials_v5'end;total=total+#source[p]end
+   if not omitMaterials and source[material] then files[#files+1]={path=material,size=#source[material],sha256=string.rep('f',64)} end
    return encode({version=1,asset=asset,name='Fixture',files=files,size=total})
   end
   function native.SharedFileMatches(path,size,digest)return e._files[path]==source[path] and #e._files[path]==size end

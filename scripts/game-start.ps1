@@ -33,10 +33,12 @@ foreach($relative in @('garrysmod\cfg\config.cfg','garrysmod\cfg\video.txt','gar
 # -noaddons isolates tests from unrelated addon hooks. Stage only our own Lua
 # and materials in the base game, backing up any existing files for restoration.
 if($Isolated){
-    foreach($subtree in @('lua','materials')){
-        $source=Join-Path $root "addon\$subtree"
+    $candidate=Join-Path $GameRoot 'garrysmod\addons\mmd_hotloader_vanilla'
+    if(-not (Test-Path -LiteralPath (Join-Path $candidate 'lua/autorun/mmdhl_vanilla.lua'))){throw 'Install the standalone development addon first'}
+    foreach($subtree in @('lua','materials','resource')){
+        $source=Join-Path $candidate $subtree
         foreach($file in Get-ChildItem -LiteralPath $source -File -Recurse){
-            $relative=[IO.Path]::GetRelativePath((Join-Path $root 'addon'),$file.FullName)
+            $relative=[IO.Path]::GetRelativePath($candidate,$file.FullName)
             $target=Join-Path $GameRoot "garrysmod\$relative"
             $backup=$null
             if(Test-Path -LiteralPath $target){$backup=Join-Path $root "validation\sessions\$token\backup\$relative";New-Item -ItemType Directory -Force (Split-Path $backup) | Out-Null;Copy-Item -LiteralPath $target -Destination $backup}

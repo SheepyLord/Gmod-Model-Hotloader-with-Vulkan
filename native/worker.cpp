@@ -11,6 +11,7 @@
 #include "vulkan_solver.hpp"
 #include "props/core.hpp"
 #include "props/texture_resolver.hpp"
+#include "props/mesh_prop.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #include <shobjidl.h>
@@ -130,6 +131,22 @@ public:
     }
     props::Json complete(props::Json result){stop();auto now=GetTickCount64();timings.push_back({{"stage",state["stage"]},{"milliseconds",now-stageStarted}});result["elapsed_ms"]=now-started;result["stage_timings"]=timings;result["filename"]=filename;return result;}
 };
+// Detailed collision is nearly all of an import that asks for it (CoACD: 26-54 s for a
+// 1,584-triangle flower whose other stages take 0.06 s), yet its stage is .65-.86 of the
+// import's scale: such an import shows it over .10-.95 instead, the steps before it over
+// .00-.10 and the cache after it over .95-1.
+float detailedShare(float p){
+    if(p<=.55f)return p*(.08f/.55f);
+    if(p<=.65f)return .08f+(p-.55f)*(.02f/.10f);
+    if(p<=.86f)return .10f+(p-.65f)*(.85f/.21f);
+    return std::min(1.f,.95f+(p-.86f)*(.05f/.14f));
+}
+props::Progress reporter(PropProgress& progress,bool detailed){
+    return {[&progress,detailed](const props::ProgressUpdate& event){
+        if(!detailed){progress.update(event);return;}
+        auto scaled=event;scaled.progress=detailedShare(event.progress);progress.update(scaled);
+    }};
+}
 // A PMX imported as a prop may really be a character. Humanoid landmark bones
 // (Japanese or English names) and physics bodies decide; the UI then offers to
 // import it under Character Models instead.
@@ -148,13 +165,13 @@ props::Json importProp(const mmd::fs::path& source,const mmd::fs::path& cache,co
     if(mmd::isVrmPath(source))throw std::runtime_error("This is a VRM avatar. Import it under Character Models, where it becomes a posable ragdoll with its spring-bone physics.");
     auto options=props::parseOptions(request);auto root=cache/L"static";
     PropProgress progress(status,mmd::utf8(source.filename().wstring()));
-    props::Progress report{[&](const props::ProgressUpdate& event){progress.update(event);}};
+    auto report=reporter(progress,options.collision!="hull");
     auto asset=props::importModel(source,options,report);bool created=false;auto id=props::saveAsset(root,asset,report,options.limits,&created);
-    // Local-only registry for Reimport. It is never shared with a server. A damaged one is set aside, not overwritten.
+    // Local-only registry for Reimport, outside the game folder (mmd::sourceRegistryPath, review finding 18). It is
+    // never shared with a server. A damaged one is set aside, not overwritten.
     // The library lists the bundle: a failure here removes the one this import wrote.
-    auto registryPath=root/L"sources.local.json";std::string setAside;
-    try{auto registry=mmd::openSourceRegistry(registryPath,setAside);
-     registry[id]={{"source",mmd::utf8(mmd::fs::absolute(source).wstring())},{"options",request}};props::writeJson(registryPath,registry);}
+    std::string setAside;
+    try{setAside=mmd::recordSource(cache,mmd::SourceRegistry::Props,id,{{"source",mmd::utf8(mmd::fs::absolute(source).wstring())},{"options",request}});}
     catch(...){if(created){std::error_code ec;mmd::fs::remove(root/L"assets"/props::wide(id+".gmdl"),ec);}throw;}
     props::Json info={{"name",asset.manifest.value("name",std::string("Imported prop"))},{"warnings",asset.manifest.value("warnings",props::Json::array())},{"triangles",asset.indices.size()/3},{"vertices",asset.vertices.size()},
         {"materials",asset.manifest.at("materials").size()},{"collision_hulls",asset.hulls.size()},{"collision_method",asset.manifest.value("collision_method",std::string("coacd"))},{"format",asset.manifest.value("format",std::string())},{"mins",asset.manifest.at("mins")},{"maxs",asset.manifest.at("maxs")}};
@@ -195,7 +212,7 @@ props::Json deriveProp(const mmd::fs::path& cache,const props::Json& request,con
     // The editor keeps 60 characters (code points, as Lua's utf8.sub counts them), whatever their bytes.
     auto characters=codePoints(presetName);if(presetName.empty()||!characters||*characters>60)throw std::runtime_error("Choose a preset name of up to 60 characters");
     PropProgress progress(status,presetName);
-    props::Progress report{[&](const props::ProgressUpdate& event){progress.update(event);}};
+    auto report=reporter(progress,request.value("collision",std::string("hull"))!="hull");
     report("Reading the original prop",.05f);
     // A preset of a prop imported with full_textures keeps its textures (fullTextureLimits).
     auto a=props::loadAsset(root,parent,props::fullTextureLimits());
@@ -238,6 +255,27 @@ props::Json deriveProp(const mmd::fs::path& cache,const props::Json& request,con
     Json info={{"name",out.manifest["name"]},{"warnings",out.manifest.value("warnings",Json::array())},{"triangles",out.indices.size()/3},{"vertices",out.vertices.size()},{"materials",materials.size()},
         {"collision_hulls",out.hulls.size()},{"collision_method",out.manifest.value("collision_method",std::string("coacd"))},{"mins",out.manifest["mins"]},{"maxs",out.manifest["maxs"]},{"derived_from",parent},{"preset",out.manifest["preset"]}};
     return progress.complete({{"state","complete"},{"kind","static"},{"progress",1},{"stage","Preset saved"},{"asset",id},{"info",info}});
+}
+// The mesh separator: a new content-addressed prop from a piece of a model in the game (the game module's
+// PropFromMesh writes the triangles into the request; props/mesh_prop.hpp). Collision "auto" picks the fast hull or
+// CoACD from the piece's shape.
+props::Json meshProp(const mmd::fs::path& cache,const props::Json& request,const mmd::fs::path& status){
+    using props::Json;
+    auto name=request.value("name",std::string("Piece"));
+    auto characters=codePoints(name);if(name.empty()||!characters||*characters>60)throw std::runtime_error("Choose a name of up to 60 characters for the piece");
+    auto mode=request.value("collision",std::string("auto"));if(mode!="auto"&&mode!="hull"&&mode!="balanced")throw std::runtime_error("Unknown collision choice");
+    PropProgress progress(status,name);
+    auto limits=props::fullTextureLimits();
+    auto a=props::meshAsset(request,cache/L"textures",limits,reporter(progress,mode!="hull"));
+    if(mode=="auto")mode=props::automaticCollision(a);
+    auto report=reporter(progress,mode!="hull");
+    a.manifest["options"]={{"collision",mode}};
+    a.hulls.clear();props::makeCollision(a,mode,report);
+    auto id=props::saveAsset(cache/L"static",a,report,limits);
+    Json info={{"name",a.manifest["name"]},{"warnings",a.manifest.value("warnings",Json::array())},{"triangles",a.indices.size()/3},{"vertices",a.vertices.size()},{"materials",a.manifest["materials"].size()},
+        {"collision_hulls",a.hulls.size()},{"collision_method",a.manifest.value("collision_method",std::string("coacd"))},{"collision",mode},{"mins",a.manifest["mins"]},{"maxs",a.manifest["maxs"]}};
+    if(a.manifest.contains("separated_from"))info["separated_from"]=a.manifest["separated_from"];
+    return progress.complete({{"state","complete"},{"kind","static"},{"progress",1},{"stage","Piece saved"},{"asset",id},{"info",info}});
 }
 int wmain(int argc,wchar_t** argv){
     using namespace mmd;fs::path status;std::string requestSource,requestKind;const uint64_t started=GetTickCount64();
@@ -338,8 +376,8 @@ int wmain(int argc,wchar_t** argv){
             }
             else if((kind=="character"||kind.empty())&&convertibleCharacter(source)&&!mmdFile)result=importConverted(source,cache,options,status,convertCharacter(source,options,report("convert_character")));
             else if(kind=="character")result=importAsset(source,cache,settings,status);
-            else result=kind=="derive"?deriveProp(cache,options,status):kind=="blend_scene"?listBlend(source,options,status):kind=="static"?importProp(source,cache,options,status):importAsset(source,cache,options,status);
-            if(kind!="derive")result["source"]=requestSource;writeJson(status,result);return 0;}
+            else result=kind=="derive"?deriveProp(cache,options,status):kind=="mesh"?meshProp(cache,options,status):kind=="blend_scene"?listBlend(source,options,status):kind=="static"?importProp(source,cache,options,status):importAsset(source,cache,options,status);
+            if(kind!="derive"&&kind!="mesh")result["source"]=requestSource;writeJson(status,result);return 0;}
         std::cerr<<"mmdhl_worker --inspect model.pmx | --request request.json [cache-folder] | --pick job-directory [static]\n";return 2;
     }catch(...){
         // Any exception becomes a sentence with a code (import_error.hpp); a structured

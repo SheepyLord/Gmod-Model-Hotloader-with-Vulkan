@@ -1,12 +1,17 @@
 #include "runtime.hpp"
+#include "skin_stream.hpp"
 #include "scene.hpp"
 #include "secondary.hpp"
 #include "fitter.hpp"
+#include "jobs.hpp"
 #include "rig.hpp"
 #include "rig_writer.hpp"
 #include "spring_bones.hpp"
 #include "cutout.hpp"
 #include "compatibility.hpp"
+#include "renderer.hpp"
+#include "presentation_matrix.hpp"
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <cmath>
@@ -14,12 +19,41 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <thread>
+#include <algorithm>
 using namespace mmd;
 int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,const char* label){std::cout<<(ok?"PASS ":"FAIL ")<<label<<"\n";(ok?passed:failed)++;};
+    {
+        SourceBoneMatrix rows{{{0,-3,0,1500},{2,0,0,-900},{0,0,4,64}}};
+        LuaBoneMatrix lua{};
+        lua.m[3][0]=42;
+        copyBoneMatrix(rows,lua);
+        check(std::memcmp(rows.m,lua.m,sizeof(rows.m))==0 && lua.m[3][0]==0 && lua.m[3][3]==1,
+              "Lua sees the scaled carrier rows and the homogeneous last row");
+        auto pose=presentationTransform(rows.m), legacy=presentationTransform(lua.m);
+        check(pose==legacy && pose.getOrigin()==btVector3(1500,-900,64) &&
+              (pose.getBasis()*btVector3(1,0,0)-btVector3(0,1,0)).length()<1e-5f,
+              "both presentation paths preserve world position, column order and rotation");
+        // ADR 0376: a column scaled to nothing (Edit Bones' scale 0) takes its direction from the other two.
+        rows.m[1][0]=0;
+        bool accepted=true;PresentationBone collapsed;
+        try { collapsed=presentationBone(rows.m); } catch(const std::runtime_error&) { accepted=false; }
+        check(accepted && collapsed.scale==btVector3(0,3,4) && collapsed.transform.getOrigin()==btVector3(1500,-900,64) &&
+              (collapsed.transform.getBasis()*btVector3(1,0,0)-btVector3(0,1,0)).length()<1e-5f,
+              "a collapsed column reads as the same rotation with a scale of 0 on that axis");
+        rows.m[1][3]=std::numeric_limits<float>::infinity();
+        bool rejected=false;
+        try { presentationBone(rows.m); } catch(const std::runtime_error&) { rejected=true; }
+        check(rejected,"a position that is not finite is still refused");
+    }
     for(int type=0;type<5;type++){Vertex v;v.type=type;v.position=btVector3(2,3,4);v.normal=btVector3(0,1,0);v.bones={0,1,2,3};v.weights={.25f,.25f,.25f,.25f};if(type==0)v.weights={1,0,0,0};if(type==1||type==3)v.weights={.3f,.7f,0,0};v.c=btVector3(1,2,3);v.r0=btVector3(0,1,0);v.r1=btVector3(1,0,0);
         std::vector<btTransform> transforms(4,btTransform::getIdentity());check((skinPosition(v,transforms)-v.position).length()<1e-4,"bind pose survives skinning");for(auto& t:transforms)t.setOrigin(btVector3(4,5,6));check((skinPosition(v,transforms)-(v.position+btVector3(4,5,6))).length()<1e-4,"all skinning modes preserve rigid translation");}
     for(int type:{0,1,2,3,4}){Vertex v;v.type=type;v.position={2,3,4};v.bones={0,1,2,3};v.weights={.4f,.6f,0,0};v.c={1,2,0};v.r0={2,1,0};v.r1={0,2,1};btTransform rigid(btQuaternion(btVector3(1,2,3).normalized(),.7f),btVector3(1,-2,5));std::vector<btTransform> t(4,rigid);check((skinPosition(v,t)-rigid*v.position).length()<1e-4,"all skinning modes preserve rigid rotation about an offset pivot");}
     check((fromSource(toSource(btVector3(1,2,3)))-btVector3(1,2,3)).length()<1e-6,"coordinate round trip");
+    // RegisterSourceShadow's entity index stays inside the engine's entity list (review finding 26): GetClientEntity
+    // refuses only negative ones, and 70000 read past the list.
+    {auto refused=[](uint64_t value){try{sourceEntityIndex(value);}catch(const std::exception&){return true;}return false;};
+     check(refused(70000)&&refused(16384)&&refused(uint64_t(1)<<32)&&sourceEntityIndex(0)==0&&sourceEntityIndex(16383)==16383,"a Source shadow's entity index is inside the engine's entity list");}
     for(int type=0;type<5;type++){
         bool agrees=true;
         for(int sample=0;sample<32;sample++){
@@ -163,6 +197,14 @@ int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,cons
         o.id=13;o.actor=SceneObject::LivingPlayer;kinds->objects.push_back(o);o.id=14;o.actor=SceneObject::LivingNpc;kinds->objects.push_back(o);publishScene(kinds);
         auto mirrors=[&](unsigned flags){instance.secondary->setCollisionFlags(flags);instance.secondary->step(1./60);return instance.secondary->diagnostics()["sourceMirrors"].get<int>();};
         check(mirrors(Collide::Character|Collide::World)==1&&mirrors(Collide::Objects)==1&&mirrors(Collide::Players)==1&&mirrors(Collide::Npcs)==1&&mirrors(Collide::All)==4&&mirrors(Collide::Default)==1,"each collision checkbox admits only its kind of scene object");}
+       // An object whose shape holds nothing (an empty mesh: SceneShare::accept refuses one, a crafted frame could
+       // still name it) adds no body, even moving fast enough to pass the culling: Bullet's tree over zero triangles
+       // wrote through null (review finding 25).
+       {auto empty=std::make_shared<SceneGeometry>();empty->kind=SceneGeometry::Triangles;empty->minimum={BT_LARGE_FLOAT,BT_LARGE_FLOAT,BT_LARGE_FLOAT};empty->maximum=-empty->minimum;
+        auto hollow=std::make_shared<SceneFrame>();SceneObject floor=object;floor.owner=0;floor.id=21;hollow->objects.push_back(floor);
+        SceneObject nothing;nothing.id=22;nothing.owner=0;nothing.geometry=empty;nothing.velocity={1e32f,1e32f,1e32f};hollow->objects.push_back(nothing);publishScene(hollow);
+        instance.secondary->setCollisionFlags(Collide::World|Collide::Objects);instance.secondary->step(1./60);
+        check(instance.secondary->diagnostics()["sourceMirrors"]==1,"an empty remote collision shape added no body, the floor its one");}
        instance.secondary->setCollisionMode(0);publishScene(nullptr);check(instance.secondary->diagnostics()["sourceMirrors"]==0,"disabling scene contacts releases all proxies");
       }
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";check(false,"joint/scene regression");}
@@ -249,6 +291,38 @@ int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,cons
      check(hidden(noneModel)&&!hidden(quarterModel)&&blends(quarterModel)&&!hidden(atlasModel)&&!blends(atlasModel)&&!hidden(opaqueModel)&&!blends(opaqueModel),"RTX Remix skips a part with no coverage left and blends one below half, as before");
      fs::remove_all(cache);
     }catch(const std::exception& e){std::cout<<e.what()<<"\n";check(false,"alpha-test coverage of imported textures");}
+    // Check every output bit, including padding, against independent scalar lookups.
+    // One- and two-texel edges wrap repeatedly. Odd widths can split a group of
+    // sixteen across two mask words even when the previous row did not.
+    {
+     bool exact=true;
+     constexpr unsigned char alpha[]={0,8,9,127,128,246,247,255};
+     for(int w:{1,2,3,5,15,16,17,31,32,33,47,48,49,63,64,65,127})
+      for(int h:{1,2,3,4,5,7,16,19})for(int pattern=0;pattern<5;pattern++){
+       std::vector<unsigned char> data(4*w*h+1,0);
+       auto* pixels=data.data()+1; // intentionally unaligned
+       for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        const int i=y*w+x;
+        unsigned char a=alpha[(x+3*y)%8];
+        if(pattern==1)a=x==0?8:x==w-1?247:128;
+        if(pattern==2)a=y==0?247:y==h-1?8:9;
+        if(pattern==3)a=i%5?246:247;
+        if(pattern==4)a=i%7?8:9;
+        pixels[4*i+3]=a;
+       }
+       std::vector<uint64_t> pass((w*h+63)/64),soft(pass.size());
+       bool any=false;
+       for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        const int i=y*w+x;
+        const auto bit=uint64_t(1)<<(i&63);
+        if(pixels[4*i+3]>=128)pass[i>>6]|=bit;
+        if(softTexel(pixels,w,h,(x+.5f)/w,(y+.5f)/h)){soft[i>>6]|=bit;any=true;}
+       }
+       SoftMask mask(pixels,w,h);
+       exact&=AlphaPassMask(pixels,w,h).bits==pass&&mask.bits==soft&&mask.any==any;
+      }
+     check(exact,"alpha masks match the scalar tests at thresholds, wrapped edges, vector tails and word boundaries");
+    }
     // Soft alpha: a partly transparent texel that is no antialiased cutout edge (cutout.hpp
     // softTexel, SoftMask), and the triangles of a part that cover one (loadAsset).
     {std::vector<unsigned char> veil(8*8*4,0),edge(8*8*4,0);
@@ -349,6 +423,17 @@ int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,cons
       check(applied,gpu?"a UV morph change reaches the snapshot and the hardware-skinning rest data":"a UV morph change reaches the snapshot UVs");
       check(held,gpu?"a held UV morph neither refills statics nor restamps rest data on the hardware path":"a held UV morph neither refills statics nor republishes an unchanged pose");
       check(buffers.size()==2&&current&&cleared,gpu?"both reused snapshot buffers carry the current UVs (hardware path)":"both reused snapshot buffers carry the current UVs");
+      // Simulate queued draws keeping all earlier snapshots while this
+      // character changes its UVs and moves. New storage must neither borrow
+      // writable data from a queued frame nor apply its UV offset twice.
+      std::vector<std::pair<std::shared_ptr<const Snapshot>,float>> queued;
+      bool independent=true;
+      for(float weight:{1.f,.5f,.5f,0.f,1.f,0.f}){
+       p.morphWeights[size_t(uv)]=weight;p.placement.setOrigin(btVector3(float(queued.size()),0,0));republish();
+       queued.emplace_back(p.snapshot,rest+weight*.5f);
+       for(const auto& [frame,expected]:queued)independent&=frame->vertices[3].u==expected;
+      }
+      check(independent,gpu?"queued hardware snapshots keep independent UVs":"queued CPU snapshots keep independent UVs");
      }
      fs::remove_all(cache);
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";check(false,"UV morph cutout and publishing");}
@@ -378,6 +463,56 @@ int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,cons
      check(materialPath(model->id,0,"顏2+").ends_with("face_2_plus_1"),"common material terms have meaningful English paths");
      auto cache=fs::absolute("test-output/delete-cache");auto first=importAsset(fs::absolute("tests/fixtures/textured21.pmx"),cache,Json::object());
      std::string id=first.at("asset");auto manifest=first.at("info");auto texture=manifest["textures"][0]["base"].get<std::string>();
+     // The thread that loads a model leaves nothing to be made in the frame in which it first appears.
+     {auto plain=loadAsset(cache,id);check(plain->described.empty()&&!plain->skin&&!plain->gpu,"loading alone describes nothing and lays nothing out");
+      std::shared_ptr<Model> ready,host,fixed;
+      std::thread([&]{ready=prepareAsset(cache,id,true);}).join();std::thread([&]{host=prepareAsset(cache,id,false);}).join();
+      std::thread([&]{fixed=prepareAsset(cache,id,true,nullptr,false);}).join();
+      const auto skin=ready->skin;const auto gpu=ready->gpu;
+      check(skin&&gpu&&ready->skinLayout()==skin&&ready->gpuSkin()==gpu,"both layouts are there before the first instance");
+      const bool streams=fixed->stream&&!fixed->skin&&fixed->stream->order==skin->order,skins=fixed->skin&&!fixed->stream&&fixed->skin->order==skin->order;
+      check(!fixed->gpu&&fixed->described==ready->described&&(avx2FmaAvailable()?streams:skins),
+            "the fixed-function client gets the layout it draws from and the description, without a hardware plan");
+      check(!host->described.empty()&&!host->skin&&!host->gpu,"a host draws nothing and gets the description alone");
+      const auto told=Json::parse(ready->described);
+      check(ready->described==describeAsset(*plain)&&told.at("id")==id&&told.at("materials").size()==plain->materials.size()&&
+            told.at("materials")[0].contains("softTriangles")&&told.at("materials")[0].at("path")==materialPath(id,0,plain->materials[0].name)&&
+            told.at("boneList").size()==plain->bones.size()&&told.at("boneList")[0].contains("body"),"the description is what the game's thread would have made");}
+     // A thread lays out vertices without pause while this one replaces the workers, as a player's own number of them does. With
+     // the workers in it that ended the program within a second.
+     {Model crowd;crowd.vertices.resize(2048);for(auto& v:crowd.vertices){v.type=NANOEM_MODEL_VERTEX_TYPE_BDEF4;v.bones={-1,-1,-1,-1};v.weights={.4f,.3f,.2f,.1f};}
+      const auto kept=workerCount();std::atomic<bool> over=false;std::atomic<int> plans=0;unsigned replaced=0;
+      std::thread loads([&]{while(!over){crowd.invalidateSkinLayout();layOutVertices(crowd);plans+=crowd.gpu&&crowd.gpu->fourWeight==2048;}});
+      for(const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);std::chrono::steady_clock::now()<until||plans<5;replaced++)setWorkerCount(2+replaced%3);
+      over=true;loads.join();setWorkerCount(kept);std::cout<<plans<<" plans beside "<<replaced<<" replacements\n";
+      check(plans>=5,"a model is laid out while the frame's workers are replaced");}
+     // A file read ahead, one that is not there, and one given up for another. How long that takes is nobody's business here.
+     {ReadAhead ahead;const auto big=cache/"ahead.bin";{std::ofstream out(big,std::ios::binary);const std::string part(1<<20,'x');for(int i=0;i<24;i++)out<<part;}
+      auto wait=[&](const fs::path& path){for(int i=0;i<6000;i++){if(ahead.done(path))return true;std::this_thread::sleep_for(std::chrono::milliseconds(10));}return false;};
+      ahead.done(big);check(wait(cache/"nothing.bin")&&wait(big)&&ahead.done(big),"files read ahead come to an end, also one that is not there");
+      fs::remove(big);check(ahead.done(big),"what was read once is not asked for again");ahead.done(cache/"another.bin");}
+     // The pool of models at hand: small ones do not push out each other or a character, and nothing in use goes.
+     {auto make=[](size_t vertices){auto m=std::make_shared<Model>();m->vertices.resize(vertices);return m;};
+      ModelPool pool;std::vector<std::shared_ptr<Model>> used;std::weak_ptr<Model> first;
+      for(int i=0;i<12;i++)pool["item"+std::to_string(100+i)]=make(5000);
+      for(int i=0;i<8;i++)pool["person"+std::to_string(i)]=make(60000);
+      trimModels(pool);check(pool.size()==20,"a dozen things to hold and eight characters stay");
+      used.push_back(pool.at("person0"));first=pool.at("person1");pool["person8"]=make(60000);trimModels(pool);
+      check(pool.size()==20&&pool.contains("person0")&&!pool.contains("person1")&&pool.contains("person8"),"a ninth character takes the place of one nobody uses");
+      for(int i=0;i<400&&!first.expired();i++)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      check(first.expired(),"what is dropped is taken apart");
+      used.push_back(pool.at("item100"));for(int i=0;i<9;i++)pool["thing"+std::to_string(i)]=make(30000);trimModels(pool);
+      size_t small=0;for(auto& [id,m]:pool)if(m->vertices.size()<32768)small+=m->vertices.size();
+      check(small<=262144&&small>200000&&pool.contains("item100")&&pool.contains("person2"),"small models have a limit of their own");
+      for(auto& [id,m]:pool)used.push_back(m);const auto before=pool.size();for(int i=0;i<4;i++){auto m=make(60000);used.push_back(m);pool["more"+std::to_string(i)]=m;}
+      trimModels(pool);check(pool.size()==before+4,"nothing in use is dropped, however many there are");}
+     // One transliterator serves every thread: names made at once are those made one after the other.
+     {const std::vector<std::string> names={"测试模型—甲乙","髪髪髪髪髪","Hair / Front+","目ハイライト","Лицо","스커트","顏2+",""};
+      std::vector<std::string> expected;for(auto& n:names)expected.push_back(readableName(n));
+      std::atomic<int> wrong=0;std::vector<std::thread> threads;
+      for(int t=0;t<8;t++)threads.emplace_back([&,t]{for(int i=0;i<400;i++){const size_t k=size_t(i*7+t)%names.size();if(readableName(names[k])!=expected[k])wrong++;}});
+      for(auto& t:threads)t.join();
+      check(wrong==0,"names from eight threads at once");}
      // Peers derive the materials package and compare its hash: the streamed package and the
      // in-place mip chain keep the bytes of the earlier in-memory builds.
      {auto vtf=readFile(cache/"textures"/(texture+".vtf"));uint16_t w0=0,h0=0;std::memcpy(&w0,vtf.data()+16,2);std::memcpy(&h0,vtf.data()+18,2);
@@ -410,6 +545,10 @@ int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,cons
      {std::string third(64,'c'),broken(64,'d');writeJson(cache/"assets"/third/"manifest.json",manifest);fs::create_directories(cache/"assets"/broken);{std::ofstream(cache/"assets"/broken/"manifest.json")<<"{\"textures\":[";}
       Json result;try{result=deleteAssets(cache,{third});}catch(const std::exception& e){std::cerr<<e.what()<<"\n";}
       check(!result.is_null()&&!fs::exists(cache/"assets"/third)&&result.value("unreadableManifests",0)==1&&fs::exists(cache/"assets"/broken),"an unrelated unreadable manifest neither blocks deletion nor is removed");fs::remove_all(cache/"assets"/broken);}
+     // A start: nothing is selected. What the last session could not delete goes, and no manifest is read for it.
+     {std::string broken(64,'d'),left(64,'f');fs::create_directories(cache/"assets"/broken);{std::ofstream(cache/"assets"/broken/"manifest.json")<<"{\"textures\":[";}{std::ofstream(cache/"textures"/(left+".png"))<<"x";}
+      writeJson(cache/"cleanup.json",Json::array({"textures/"+left+".png"}));auto result=deleteAssets(cache,{});
+      check(result["removedFiles"]==1&&result["pendingFiles"]==0&&result["unreadableManifests"]==0&&!fs::exists(cache/"textures"/(left+".png"))&&!fs::exists(cache/"cleanup.json"),"a start finishes the last session's deletion and reads no manifest");fs::remove_all(cache/"assets"/broken);}
      check(simdDeformSupported(true,true,true,7)&&!simdDeformSupported(true,false,true,7)&&!simdDeformSupported(false,true,true,7)&&!simdDeformSupported(true,true,false,7)&&!simdDeformSupported(true,true,true,3),"SIMD skinning needs AVX2, FMA3 and OS-saved YMM state");
      {auto jobs=cache/"jobs";fs::create_directories(jobs/"old");fs::create_directories(jobs/"new");writeJson(jobs/"old"/"status.json",{{"state","failed"}});writeJson(jobs/"new"/"status.json",{{"state","running"}});
       fs::last_write_time(jobs/"old",fs::file_time_type::clock::now()-std::chrono::hours(48));auto removed=sweepJobFolders(cache,std::chrono::hours(24));
@@ -418,6 +557,14 @@ int main(int argc,char** argv){int failed=0,passed=0;auto check=[&](bool ok,cons
      registerShortName(cache,"assets",id);auto collision=id;collision[20]=collision[20]=='a'?'b':'a';rejected=false;try{registerShortName(cache,"assets",collision);}catch(...){rejected=true;}check(rejected,"short identifier collision cannot overwrite another asset");
      writeJson(cache/"cleanup.json",{"assets/"+id+"/materials-v5.gma","textures/"+texture+".vtf"});
      retainCacheFiles(cache,{fs::path("assets")/id});auto pending=readJson(cache/"cleanup.json");check(pending.size()==1&&pending[0]=="textures/"+texture+".vtf","reimport cancels deferred deletion of reused paths");fs::remove(cache/"cleanup.json");
+     // The native loader's code validation of 2026-12-01 (H3): four checks retaining their own paths at once leave the
+     // queue with exactly the others, every time (no lost update).
+     {Json queue=Json::array();for(int i=0;i<8;i++)queue.push_back("textures/t"+std::to_string(i)+".vtf");bool exact=true;
+      for(int round=0;round<25&&exact;round++){writeJson(cache/"cleanup.json",queue);std::vector<std::thread> threads;
+       for(int i=0;i<4;i++)threads.emplace_back([&,i]{retainCacheFiles(cache,{fs::path("textures")/("t"+std::to_string(i)+".vtf")});});
+       for(auto& t:threads)t.join();auto left=readJson(cache/"cleanup.json");exact=left.size()==4;
+       for(int i=4;i<8&&exact;i++)exact=std::find(left.begin(),left.end(),"textures/t"+std::to_string(i)+".vtf")!=left.end();}
+      check(exact,"retaining from four threads at once loses no update of the cleanup queue");fs::remove(cache/"cleanup.json");}
      World host;auto handle=host.create(model,{{"backend","source"}});auto& instance=host.get(handle);
      check(instance.secondary->collisionFlags==Collide::Default&&(Collide::Default&Collide::Scene),"secondary collision defaults to the character and objects, from the Source scene");
      instance.sourceError="synthetic solver failure";instance.pendingSourceDelta=200;auto pose=instance.sourcePose;instance.reset();

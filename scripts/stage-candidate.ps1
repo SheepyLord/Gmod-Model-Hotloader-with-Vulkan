@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $record=Join-Path $root 'validation\candidate-install.json'
 $game=[IO.Path]::GetFullPath($GameRoot).TrimEnd('\')
-if(Get-CimInstance Win32_Process -Filter "Name='gmod.exe'" | Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($game,[StringComparison]::OrdinalIgnoreCase)}){throw 'Close this installation before staging/restoring DLLs'}
+if(Get-CimInstance Win32_Process -Filter "Name='gmod.exe' or Name='gmod_win64.exe' or Name='srcds_win64.exe'" | Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($game,[StringComparison]::OrdinalIgnoreCase)}){throw 'Close this installation before staging/restoring DLLs'}
 if($Restore){
  $manifest=Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
  foreach($entry in $manifest.files){
@@ -18,10 +18,18 @@ if($Restore){
 if(Test-Path -LiteralPath $record){Write-Output 'An installed-release backup already exists; preserving it.';exit}
 $folder=Join-Path $root ('validation\installed-baseline-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
 $targets=@()
-foreach($name in @('gmcl_mmdhl_win64.dll','gmsv_mmdhl_win64.dll','mmdhl_runtime_win64.dll','mmdhl_worker.exe','lib_coacd.dll')){$targets+=Join-Path $game "garrysmod\lua\bin\$name"}
-$targets+=Join-Path $game 'bin\win64\mmdhl_runtime_win64.dll'
-$addon=Join-Path $game 'garrysmod\addons\mmd_hotloader'
-foreach($source in Get-ChildItem -LiteralPath (Join-Path $root 'addon') -File -Recurse){$targets+=Join-Path $addon ([IO.Path]::GetRelativePath((Join-Path $root 'addon'),$source.FullName))}
+foreach($name in @('gmcl_mmdhl_vanilla_win64.dll','gmsv_mmdhl_vanilla_win64.dll','mmdhl_vanilla_runtime_win64.dll','mmdhl_vanilla_worker.exe','mmdhl_vanilla_coacd.dll')){$targets+=Join-Path $game "garrysmod\lua\bin\$name"}
+$targets+=Join-Path $game 'bin\win64\mmdhl_vanilla_runtime_win64.dll'
+$targets+=Join-Path $game 'mmdhl_vanilla_runtime_win64.dll'
+$targets+=Join-Path $game 'garrysmod\lua\bin\gmsv_mmdhl_active_win64.dll'
+$addon=Join-Path $game 'garrysmod\addons\mmd_hotloader_vanilla'
+$targets+=Join-Path $game 'garrysmod\lua\bin\mmdhl-vanilla-release.json'
+$layout=Join-Path $folder 'layout'
+python (Join-Path $PSScriptRoot 'stage_addon.py') $layout
+if($LASTEXITCODE){throw 'Unable to stage the development layout'}
+foreach($source in Get-ChildItem -LiteralPath $layout -File -Recurse){
+ $targets+=Join-Path $addon ([IO.Path]::GetRelativePath($layout,$source.FullName))
+}
 $files=@()
 foreach($target in $targets){
  $backup=$null

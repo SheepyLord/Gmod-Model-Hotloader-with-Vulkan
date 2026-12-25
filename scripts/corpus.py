@@ -4,7 +4,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 def inspect(path):
  start=time.perf_counter()
  try:
-  r=subprocess.run([str(ROOT/'build/bin/Release/mmdhl_worker.exe'),'--inspect',str(path)],capture_output=True,timeout=40,encoding='utf-8',errors='replace')
+  r=subprocess.run([str(ROOT/'build/bin/Release/mmdhl_vanilla_worker.exe'),'--inspect',str(path)],capture_output=True,timeout=40,encoding='utf-8',errors='replace')
   j=json.loads(r.stdout if r.returncode==0 else r.stderr)
   return {'path':str(path),'ok':r.returncode==0,'seconds':time.perf_counter()-start,**{k:j.get(k) for k in ['vertices','triangles','bones','rigidBodies','joints','softBodies','error']}}
  except Exception as e:return {'path':str(path),'ok':False,'error':str(e),'seconds':time.perf_counter()-start}

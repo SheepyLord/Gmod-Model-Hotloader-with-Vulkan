@@ -1,10 +1,10 @@
+#include "release.hpp"
 #include "compute_solver.hpp"
 #include "vulkan_solver.hpp"
 #ifdef _WIN32
 #include <Windows.h>
 #else
 #include "posix.hpp"
-#include "release.hpp"
 #include <cstdlib>
 #include <unistd.h>
 #endif
@@ -46,10 +46,10 @@ nlohmann::json probeWorker(const std::string& label,const wchar_t* flag,const wc
  wchar_t modulePath[32768]={},tempDirectory[MAX_PATH]={},tempFile[MAX_PATH]={};
  if(!GetModuleFileNameW(module,modulePath,32768)||!GetTempPathW(MAX_PATH,tempDirectory)||!GetTempFileNameW(tempDirectory,L"mmd",0,tempFile))return unavailable("Cannot create the "+label+" probe report.");
  struct Cleanup {wchar_t* file;HANDLE process=nullptr,thread=nullptr,job=nullptr;~Cleanup(){if(job)CloseHandle(job);if(thread)CloseHandle(thread);if(process)CloseHandle(process);DeleteFileW(file);}} cleanup{tempFile};
- auto worker=std::filesystem::path(modulePath).parent_path()/L"mmdhl_worker.exe";
+ auto worker=std::filesystem::path(modulePath).parent_path()/MMDHL_WORKER_FILE;
  // GMod loads the shared runtime beside gmod.exe, while its worker lives
  // beside the Lua modules. Standalone validation keeps all binaries together.
- if(!std::filesystem::is_regular_file(worker))worker=std::filesystem::path(modulePath).parent_path().parent_path().parent_path()/L"garrysmod"/L"lua"/L"bin"/L"mmdhl_worker.exe";
+ if(!std::filesystem::is_regular_file(worker))worker=std::filesystem::path(modulePath).parent_path().parent_path().parent_path()/L"garrysmod"/L"lua"/L"bin"/MMDHL_WORKER_FILE;
  if(!std::filesystem::is_regular_file(worker))return unavailable(label+" probe worker is missing; reinstall the matching native binaries.");
  cleanup.job=CreateJobObjectW(nullptr,nullptr);if(!cleanup.job)return unavailable("Cannot create the "+label+" probe job.");
  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

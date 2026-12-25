@@ -1,4 +1,4 @@
-# File access for other addons (2.3.0)
+# File access for other addons (2.4.0)
 
 Garry's Mod Lua can only read the game's own folders. Model Hotloader lets other
 client addons ask to read a file or a folder anywhere on the player's computer
@@ -8,6 +8,11 @@ gets what the player chose or allowed.
 
 This page is for players (what the dialogs mean) and for addon authors (the Lua
 API and its limits).
+
+In 2.4, the module identifies the caller on the Lua stack. A matching display
+name alone cannot reuse another script's saved folder grant. The manager shows
+the folder name and its last use without exposing the matching fields. The
+private list of import sources for Reload also lives outside the game data tree.
 
 ## For players
 
@@ -24,7 +29,7 @@ API and its limits).
   menus. In a full-screen game they open behind it: a notice in the top right
   corner says so; press **Alt+Tab** to answer.
 * **Allow once** lasts until the map changes. **Always allow this addon here**
-  remembers the folder (and its subfolders) for that addon name. It is not
+  remembers the folder (and its subfolders) for that addon and the requesting script identified by the native module. It is not
   offered for whole drives, your user folder, Desktop, Documents, Downloads,
   Pictures, Music, Videos, Saved Games, AppData (all of it: Roaming, Local and
   LocalLow), OneDrive, Public or Program Files, nor for a folder that holds one
@@ -62,7 +67,7 @@ API and its limits).
 
 The decision is made in the native module, where Lua cannot reach it:
 
-* The dialogs run in a separate process (`mmdhl_worker.exe`), and only once
+* The dialogs run in a separate process (`mmdhl_vanilla_worker.exe`), and only once
   that worker has passed its self-test, as for model imports (one that failed
   it shows nothing, and requests wait while the self-test still runs; turning
   file access off, and a request a remembered folder answers, need no dialog).

@@ -8,7 +8,7 @@ def main():
         if source.name not in names:continue
         name=names[source.name];directory=ROOT/'validation'/'acceptance-imports'/name;directory.mkdir(parents=True,exist_ok=True)
         request=directory/'request.json';request.write_text(json.dumps({'source':str(source),'cache':str(a.game/'garrysmod/data/mmd_hotloader'),'options':{}}),encoding='utf-8')
-        subprocess.run([str(ROOT/'build/bin/Release/mmdhl_worker.exe'),'--request',str(request)],check=True,timeout=300)
+        subprocess.run([str(ROOT/'build/bin/Release/mmdhl_vanilla_worker.exe'),'--request',str(request)],check=True,timeout=300)
         result=json.loads((directory/'status.json').read_text(encoding='utf-8'));out[name]=result;print(name,result.get('asset',result.get('id',result.get('state'))),flush=True)
     if len(out)!=3:raise RuntimeError('Expected exactly three acceptance characters')
     (ROOT/'validation/acceptance-models.json').write_text(json.dumps(out,indent=2),encoding='utf-8')

@@ -35,7 +35,12 @@ public:
  // Keeps a joint tail (sphere of `radius`, `length` from `head`) out of world
  // geometry, on the side of `outside`; true when it moved.
  using WorldContact=std::function<bool(const btVector3& outside,const btVector3& head,btVector3& tail,float radius,float length)>;
- void step(float seconds,const std::vector<btTransform>& skin,float gravityScale,float dragScale,const WorldContact* world);
+ // A water surface (simulation space, `normal` pointing out of the water): a joint's
+ // gravity is scaled by 1 - strength * its submerged fraction and its inertia loses
+ // `drag` per second there, as Secondary::applyWater does for rigid bodies.
+ struct Water {btVector3 normal{0,1,0};float offset=0,strength=0,drag=0;};
+ void step(float seconds,const std::vector<btTransform>& skin,float gravityScale,float dragScale,const WorldContact* world,const Water* water=nullptr);
+ unsigned submergedJoints=0;
  void hold(){previousLocal=currentLocal;}
  // Per joint: rotation relative to the parent bone's global rotation (`reference`'s for a root).
  const std::vector<btQuaternion>& previous()const{return previousLocal;}

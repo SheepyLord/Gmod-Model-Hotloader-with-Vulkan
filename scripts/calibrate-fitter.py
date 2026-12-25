@@ -5,8 +5,8 @@ A family holdout prevents alternate costumes leaking into calibration.
 import argparse,concurrent.futures,hashlib,json,math,pathlib,re,subprocess
 import numpy as np
 from gamectl import ROOT
-WORKER=ROOT/'build/bin/Release/mmdhl_worker.exe'
-FIT_VERSION=hashlib.sha256((WORKER.parent/'mmdhl_runtime_win64.dll').read_bytes()).digest()
+WORKER=ROOT/'build/bin/Release/mmdhl_vanilla_worker.exe'
+FIT_VERSION=hashlib.sha256((WORKER.parent/'mmdhl_vanilla_runtime_win64.dll').read_bytes()).digest()
 PRIMARY=['Pelvis','Spine1','Spine4','Head1']+[s+b for s in ('L_','R_') for b in ('Clavicle','UpperArm','Forearm','Hand')]+[s+b for s in ('L_','R_') for b in ('Thigh','Calf','Foot')]
 PRIMARY=['ValveBiped.Bip01_'+x for x in PRIMARY]
 EDGES=[(s+a,s+b) for s in ('L_','R_') for a,b in [('UpperArm','Forearm'),('Forearm','Hand'),('Thigh','Calf'),('Calf','Foot')]]

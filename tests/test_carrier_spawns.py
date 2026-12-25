@@ -15,6 +15,14 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(r'''
 SERVER=true CLIENT=false
 mmdhl={rigs={},actorRegistrations={},CollideDefault=6,ValidCollisionFlags=function(v) return tonumber(v) end}
+mmdhl.DecodeRig=function(v,err) return v,err end
+mmdhl.RememberRig=function(r) mmdhl.rigs[r.key]=r return true end
+mmdhl.CompleteRig=function(r) return r end
+serial=0
+mmdhl.NewGeneration=function() serial=serial+1 return serial end
+mmdhl.NoteCharacter=function() end
+mmdhl.NoteCarrier=function() end
+mmdhl.ReadyActor=function() return true end
 IsValid=function(e) return type(e)=='table' and not e.removed end
 isnumber=function(v) return type(v)=='number' end
 istable=function(v) return type(v)=='table' end
@@ -124,9 +132,9 @@ lua.execute(r'''
 local p=PLAYER()
 local function npc(weapon) if gamemode.Call('PlayerSpawnNPC',p,'npc_citizen',weapon)==false then return nil end
  return mmdhl.Spawn(p,A,{role='citizen',weapon=weapon}) end
-local first=npc('weapon_smg1')
+local before=serial local first=npc('weapon_smg1')
 assert(first and COUNT.npcs==1,'a native NPC counts toward the Sandbox NPC limit')
-assert(first:GetNW2Int('MMDHLGeneration',0)==1 and first.friendly,'the NPC is attached once, not again by the spawn-menu handler')
+assert(serial==before+1 and first:GetNW2Int('MMDHLGeneration',0)==serial and first.friendly,'the NPC is attached once, not again by the spawn-menu handler')
 assert(npc('weapon_smg1')==nil and COUNT.npcs==1,'a second NPC is refused at a limit of one')
 first:Remove() endFrame()
 assert(COUNT.npcs==0,'removing the NPC frees its place')
@@ -134,10 +142,10 @@ assert(COUNT.npcs==0,'removing the NPC frees its place')
 -- NPC, which stays a Combine Soldier and is attached once.
 for _,r in pairs(RIGS) do mmdhl.actorRegistrations[r.model]={rig=r} end
 local created=#CREATED
-local menu=entity('npc_combine_s') menu:SetModel(RIGS[A..':combine'].model) menu.Equipment='weapon_pistol'
+before=serial local menu=entity('npc_combine_s') menu:SetModel(RIGS[A..':combine'].model) menu.Equipment='weapon_pistol'
 gamemode.Call('PlayerSpawnedNPC',p,menu) endFrame()
 assert(not menu.removed and #CREATED==created and COUNT.npcs==1,'a spawn-menu Combine entry with a pistol was replaced')
-assert(menu:GetNW2Int('MMDHLGeneration',0)==1 and not menu.friendly,'the spawn-menu Combine is attached once')
+assert(serial==before+1 and menu:GetNW2Int('MMDHLGeneration',0)==serial and not menu.friendly,'the spawn-menu Combine is attached once')
 ''')
 print('PASS: native NPCs count once, spawn-menu entries included, and free their place on removal')
 

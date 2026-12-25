@@ -107,10 +107,19 @@ function corpse:EntIndex()return 2 end
 function corpse:IsPlayer()return false end
 function corpse:IsNPC()return false end
 function corpse:IsNextBot()return false end
+for _,e in ipairs({actor,corpse}) do
+ function e:GetNoDraw() return false end
+ function e:GetColor() return {a=255} end
+ function e:IsWorld() return false end
+ function e:GetClass() return self==actor and 'player' or 'prop_ragdoll' end
+ function e:GetNW2Bool(_,default) return default end
+ function e:IsEffectActive() return false end
+end
 function actor:GetNW2Int(_,fallback)return fallback end
 function corpse:GetNW2Int(_,fallback)return fallback end
 IsValid=function(v)return v and v.valid end
-CurTime=function()return 1 end
+CurTime=function()return 1 end RealTime=CurTime SysTime=CurTime
+isstring=function(v) return type(v)=='string' end
 hook={callbacks={},Add=function(event,name,f)hook.callbacks[name]=f end}
 util={AddNetworkString=function()end}
 net={Receive=function()end}
@@ -118,7 +127,7 @@ ents={GetAll=function()return {actor,corpse}end}
 -- The scene hook classifies every player, then the entities near the consumers' regions.
 player={GetAll=function() local out={} for _,e in ipairs(ents.GetAll()) do if e:IsPlayer() then out[#out+1]=e end end return out end}
 game={SinglePlayer=function()return true end}
-mmdhl={Entities=function()return {actor,corpse}end,Decode=function(v)return v end,native={CaptureSecondaryScene=function(owners,_,excluded)
+mmdhl={IsMMD=function() return true end,Entities=function()return {actor,corpse}end,Decode=function(v)return v end,native={CaptureSecondaryScene=function(owners,_,excluded)
  assert(owners[1]==nil and #owners[2]==18 and #excluded==0)
  sceneCaptures=(sceneCaptures or 0)+1 return {}
 end}}
@@ -132,7 +141,9 @@ scene.execute('''
 local original=ents.GetAll()
 local function stock(index,kind,alive)
  local b={valid=true}
- return {EntIndex=function()return index end,GetPhysicsObjectCount=function()return 1 end,GetPhysicsObjectNum=function()return b end,
+ return {GetNoDraw=function()return false end,GetClass=function()return kind end,IsWorld=function()return false end,
+ GetNW2Bool=function(_,_,v)return v end,GetColor=function()return {a=255}end,
+ EntIndex=function()return index end,GetPhysicsObjectCount=function()return 1 end,GetPhysicsObjectNum=function()return b end,
  IsPlayer=function()return kind=='player' end,Alive=function()return alive end,IsNPC=function()return kind=='npc' end,IsNextBot=function()return kind=='nextbot' end,Health=function()return alive and 100 or 0 end}
 end
 local p,n,b,dead=stock(3,'player',true),stock(4,'npc',true),stock(5,'nextbot',true),stock(6,'npc',false)
@@ -150,7 +161,9 @@ hook.callbacks['MMDHL.SecondaryScene']()
 scene.execute('''
 local function living(index,kind)
  local b={valid=true}
- return {EntIndex=function()return index end,GetPhysicsObjectCount=function()return 1 end,GetPhysicsObjectNum=function()return b end,
+ return {GetNoDraw=function()return false end,GetClass=function()return kind end,IsWorld=function()return false end,
+ GetNW2Bool=function(_,_,v)return v end,GetColor=function()return {a=255}end,
+ EntIndex=function()return index end,GetPhysicsObjectCount=function()return 1 end,GetPhysicsObjectNum=function()return b end,
  IsPlayer=function()return kind=='player' end,Alive=function()return true end,IsNPC=function()return kind=='npc' end,IsNextBot=function()return false end,Health=function()return 100 end}
 end
 local near,remote=living(8,'npc'),living(9,'player')
@@ -210,8 +223,15 @@ rebinds=0
 source={MMDHLClientInstance=4,generation=2,alive=true}
 function source:IsPlayer()return true end
 function source:Alive()return self.alive end
+function source:IsNPC()return false end
+function source:GetNW2Bool(_,v) return v end
+mmdhl.PlayerLives=function(p) return p:Alive() end
+mmdhl.PresentationSuppressed=function() return false end
+istable=function(v) return type(v)=='table' end
 function source:GetNW2Int()return self.generation end
 body={generation=1}
+function body:GetNW2Bool(_,v) return v end
+function body:GetNW2String(_,v) return v end
 function body:GetNW2Int()return self.generation end
 function body:EntIndex()return 10 end
 ''')

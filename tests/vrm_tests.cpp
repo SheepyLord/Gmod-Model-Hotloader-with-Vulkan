@@ -224,6 +224,15 @@ int main(int argc,char** argv){try{
   for(size_t k=0;k<after.size();k++)drift=std::max(drift,(after[k]-before[k]).length());
   check(drift<1e-4f,"a resting chain without gravity stays at its rest shape");
   for(int k=0;k<600;k++)s.step(dt,rest,1,1,nullptr);auto sag=s.tails(rest);check(sag.back().y()<before.back().y()-1e-3f,"gravity power pulls the chain down");}
+ {// water (buoyancy): under the surface a chain floats up with buoyancy above 1; a surface
+  // below the chain leaves every step exactly the dry one
+  SpringSystem dry(model,setup,std::vector<uint8_t>(n,0),-1),below(model,setup,std::vector<uint8_t>(n,0),-1),under(model,setup,std::vector<uint8_t>(n,0),-1);
+  dry.reset(rest);below.reset(rest);under.reset(rest);auto before=dry.tails(rest);
+  SpringSystem::Water low{btVector3(0,1,0),-1000.f,1.5f,2.f},high{btVector3(0,1,0),1000.f,1.5f,2.f};
+  for(int k=0;k<600;k++){dry.step(dt,rest,1,1,nullptr);below.step(dt,rest,1,1,nullptr,&low);under.step(dt,rest,1,1,nullptr,&high);}
+  auto a=dry.tails(rest),b=below.tails(rest),c=under.tails(rest);bool same=a.size()==b.size();for(size_t k=0;same&&k<a.size();k++)same=a[k]==b[k];
+  check(same&&below.submergedJoints==0,"a water surface below the chain changes no spring step");
+  check(under.submergedJoints==c.size()&&c.back().y()>before.back().y()+1e-3f,"a submerged chain floats up with buoyancy above 1");}
  {// the solver against the independent step: a head that sways and turns, relative damping off
   // (collisions are covered separately; the reference handles spheres only)
   auto plain=std::make_shared<SpringSetup>(*setup);for(auto& sp:plain->springs)sp.colliders.clear();

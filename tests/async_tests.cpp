@@ -78,29 +78,44 @@ int main(int argc,char** argv){try{
  // at 240 Hz in real time present right after submitting (no wait budget) while
  // every 60 Hz step job sleeps 6 ms. The displayed offset of a dynamic body from
  // its anchor must keep moving evenly: no held frames and no catch-up jumps.
+ // Beside other programs a frame or a job can come late by itself. Such a run has another pace than the one
+ // tested and says nothing either way: it is repeated, and left out with a note when the computer is too busy.
  {
-  World host;auto h=host.create(model,options("cpu_mt_v2"));auto& p=host.get(h);
-  int body=-1,anchorBody=-1;{auto d=p.secondary->diagnostics(true);for(size_t i=0;i<d["bodyList"].size();i++){auto& b=d["bodyList"][i];if(!b["follower"].get<bool>()&&b["presentationAnchorBody"].get<int>()>=0){body=int(i);anchorBody=b["presentationAnchorBody"].get<int>();}}}
-  check(body>=0,"the chain fixture has an anchored dynamic body to present");
-  Secondary::setAsyncTestStepDelay(6);
-  const double frame=1./240;std::vector<double> motion;btVector3 last(0,0,0);double lagPeak=0,delay=0;
-  auto start=std::chrono::steady_clock::now();
-  for(int f=0;f<240;f++){
-   double t=f*frame;
-   while(std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()<t)std::this_thread::yield();
-   p.submitPresentationPose(palette(*p.sourceRig,t),t,uint64_t(f)+1);p.stepSource();
-   if(p.secondary->lagMs>lagPeak)lagPeak=p.secondary->lagMs;delay=p.secondary->presentationDelayMs();
-   auto rel=p.secondary->displayTransform(size_t(anchorBody)).inverse()*p.secondary->displayTransform(size_t(body));
-   if(f>=96)motion.push_back((rel.getOrigin()-last).length());last=rel.getOrigin();
+  struct Run {std::string error;double lagPeak=0,delay=0,median=0,jerk=0,frameLate=0,jobLate=0;unsigned held=0;};
+  auto play=[&]{
+   Run r;World host;auto h=host.create(model,options("cpu_mt_v2"));auto& p=host.get(h);
+   int body=-1,anchorBody=-1;{auto d=p.secondary->diagnostics(true);for(size_t i=0;i<d["bodyList"].size();i++){auto& b=d["bodyList"][i];if(!b["follower"].get<bool>()&&b["presentationAnchorBody"].get<int>()>=0){body=int(i);anchorBody=b["presentationAnchorBody"].get<int>();}}}
+   check(body>=0,"the chain fixture has an anchored dynamic body to present");
+   constexpr double Job=6;Secondary::setAsyncTestStepDelay(Job);
+   const double frame=1./240;std::vector<double> motion;btVector3 last(0,0,0);
+   auto start=std::chrono::steady_clock::now();auto elapsed=[&]{return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();};
+   for(int f=0;f<240;f++){
+    double t=f*frame;
+    while(elapsed()<t)std::this_thread::yield();
+    r.frameLate=std::max(r.frameLate,(elapsed()-t)*1000);
+    p.submitPresentationPose(palette(*p.sourceRig,t),t,uint64_t(f)+1);p.stepSource();
+    r.jobLate=std::max(r.jobLate,p.secondary->frameStats().lastMs-Job);
+    r.lagPeak=std::max(r.lagPeak,p.secondary->lagMs);r.delay=p.secondary->presentationDelayMs();
+    auto rel=p.secondary->displayTransform(size_t(anchorBody)).inverse()*p.secondary->displayTransform(size_t(body));
+    if(f>=96)motion.push_back((rel.getOrigin()-last).length());last=rel.getOrigin();
+   }
+   Secondary::setAsyncTestStepDelay(0);r.error=p.sourceError;
+   std::vector<double> sorted(motion);std::sort(sorted.begin(),sorted.end());r.median=sorted[sorted.size()/2];
+   for(size_t i=1;i<motion.size();i++){r.jerk=std::max(r.jerk,std::abs(motion[i]-motion[i-1]));if(i+1<motion.size()&&motion[i]<.1*r.median&&motion[i-1]>.5*r.median&&motion[i+1]>.5*r.median)r.held++;}
+   std::cout<<"slow-step presentation: lag peak "<<r.lagPeak<<" ms, display delay "<<r.delay<<" ms, per-frame motion median "<<r.median<<", largest change between frames "<<r.jerk<<" ("<<r.jerk/std::max(1e-9,r.median)<<" of median), held frames "<<r.held
+    <<"; a frame came up to "<<r.frameLate<<" ms late, a job took up to "<<r.jobLate<<" ms longer\n";
+   return r;
+  };
+  bool judged=false;
+  for(int attempt=0;attempt<8&&!judged;attempt++){
+   const auto r=play();check(r.error.empty(),"a slow step job is no error");
+   const bool behind=r.lagPeak>6&&r.lagPeak<100,even=r.held==0&&r.jerk<.6*r.median,margin=r.delay>1000./60+6&&r.delay<1000./60*3;
+   if(!(behind&&even&&margin)&&(r.frameLate>2||r.jobLate>4))continue;
+   check(behind,"the slow step job makes the worker run more than one frame behind");
+   check(even,"presentation stays continuous while a step job outlasts a frame");
+   check(margin,"the display margin settles just above the observed lag");judged=true;
   }
-  Secondary::setAsyncTestStepDelay(0);
-  std::vector<double> sorted(motion);std::sort(sorted.begin(),sorted.end());double median=sorted[sorted.size()/2];
-  double jerk=0;unsigned held=0;
-  for(size_t i=1;i<motion.size();i++){jerk=std::max(jerk,std::abs(motion[i]-motion[i-1]));if(i+1<motion.size()&&motion[i]<.1*median&&motion[i-1]>.5*median&&motion[i+1]>.5*median)held++;}
-  std::cout<<"slow-step presentation: lag peak "<<lagPeak<<" ms, display delay "<<delay<<" ms, per-frame motion median "<<median<<", largest change between frames "<<jerk<<" ("<<jerk/std::max(1e-9,median)<<" of median), held frames "<<held<<"\n";
-  check(p.sourceError.empty()&&lagPeak>6&&lagPeak<100,"the slow step job makes the worker run more than one frame behind");
-  check(held==0&&jerk<.6*median,"presentation stays continuous while a step job outlasts a frame");
-  check(delay>1000./60+6&&delay<1000./60*3,"the display margin settles just above the observed lag");
+  if(!judged)std::cout<<"SKIP the computer is too busy to play the slow-step presentation at its pace: its three checks were left out\n";
  }
  // Marked teleports (an animation's scene cut): a 40-unit jump, far below the
  // 128-unit test, is carried. Every dynamic body keeps its pose relative to its
@@ -125,6 +140,32 @@ int main(int argc,char** argv){try{
   double dragged=change(calm,relative());
   std::cout<<"40-unit jump: anchor-relative change carried "<<carried<<", unmarked "<<dragged<<" PMX units\n";
   check(p.secondary->carries==settled&&p.secondary->resets==resets&&dragged>.05&&dragged>100*carried,"after the window an unmarked jump below 128 units is simulated and drags the chain");
+ }
+ // A PMX alias at the far end of the model's bone list belongs to the
+ // carrier pose just as much as a primary mapping. Drive only its carrier
+ // bone so copying a prefix or dropping aliases cannot pass this check.
+ for(auto backend:{"reference","cpu_mt_v2"}){
+  auto settings=options(backend);
+  auto manifest=fitRig(*model,settings).manifest;
+  const int alias=int(model->bones.size())-1;
+  manifest["bones"][0]["mmdAliases"].push_back(alias);
+  settings["rigManifest"]=std::move(manifest);
+  World host;auto h=host.create(model,settings);auto& p=host.get(h);
+  host.poseSmoothing=false;
+  auto drive=[&](int frame,float x){
+   auto pose=palette(*p.sourceRig,0);pose[0].getOrigin()[0]+=x;
+   p.submitPresentationPose(pose,frame/60.,uint64_t(frame)+1);p.secondary->waitAsyncIdle();p.stepSource();
+   auto report=p.secondary->diagnostics();
+   for(auto& b:report["bodyList"])if(b["bone"]==alias&&b["follower"].get<bool>()){
+    auto& v=b["worldPosition"];return btVector3(v[0],v[1],v[2]);
+   }
+   throw std::runtime_error("missing alias follower");
+  };
+  auto start=drive(0,0);
+  check((drive(1,12)-start-btVector3(12,0,0)).length()<.001f,"a late PMX alias follows its carrier through a physics tick");
+  p.secondary->setQuality(1,true);drive(2,16);
+  p.secondary->setQuality(1,false);
+  check((drive(3,20)-start-btVector3(20,0,0)).length()<.001f,"the carrier alias survives suspension and resume");
  }
  // Repeated teardown catches lifetime races hidden by a single fast fixture.
  for(int trial=0;trial<100;trial++){

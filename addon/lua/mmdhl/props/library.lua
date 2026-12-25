@@ -42,7 +42,8 @@ end
 function Lib.Refresh()
  local entries={}
  local catalog=util.JSONToTable(native.PropCatalog() or '') or {}
- local sources=util.JSONToTable(file.Read(root..'sources.local.json','DATA') or '') or {}
+ -- Reload's source paths, from the binary module (mmdhl/library.lua SourcePaths), no longer a file in data/.
+ local sources=mmdhl.library and isfunction(mmdhl.library.SourcePaths) and mmdhl.library.SourcePaths('static') or util.JSONToTable(file.Read(root..'sources.local.json','DATA') or '') or {}
  for id,info in pairs(catalog) do
   if P.ValidID(id) then
    local settings=readSettings(id)
@@ -142,17 +143,27 @@ end
 -- Import options apply to the next import and to Reimport.
 local options={
  axis=CreateClientConVar('mmdhl_prop_import_axis','auto',true,false,'Up axis for static prop imports: auto, y_up or z_up'),
- collision=CreateClientConVar('mmdhl_prop_import_collision','hull',true,false,'Static prop collision: hull (fast single hull) or balanced (multiple hulls)'),
+ collision=CreateClientConVar('mmdhl_prop_import_collision','hull',true,false,'Static prop collision for the next import: hull (a single hull, instant) or balanced (detailed, up to 16 hulls; can take minutes; one import, then hull again)'),
  scale=CreateClientConVar('mmdhl_prop_import_scale','1',true,false,'Extra scale applied when importing static props',.01,100),
  yaw=CreateClientConVar('mmdhl_prop_import_yaw','0',true,false,'Turn static props when importing (degrees)',-180,180),
  fullTextures=CreateClientConVar('mmdhl_prop_import_full_textures','0',true,false,'Keep textures larger than 4096 pixels at full size when importing static props (more memory, slower loading)',0,1),
 }
+-- Detailed collision (CoACD's decomposition, then a merge down to 16 hulls) takes seconds to
+-- minutes: 26-54 s for a 1,584-triangle flower that the single hull does at once. It was a
+-- remembered choice, so a game where it was picked once decomposed every later import. It
+-- now applies to the import it is picked for (P.ImportStarted), and a choice remembered from
+-- before goes back to the single hull, once.
+local collisionVersion=CreateClientConVar('mmdhl_prop_import_collision_version','0',true,false,'Model Hotloader: 1 once a remembered detailed collision choice went back to the single hull')
+if collisionVersion:GetInt()<1 then
+ if options.collision:GetString()~='hull' then options.collision:SetString('hull') end
+ collisionVersion:SetInt(1)
+end
 CreateClientConVar('mmdhl_prop_spawn_frozen','0',true,false,'Freeze newly placed static props',0,1)
 -- Shared with the Static Prop tool (its ClientConVars collide, gravity and
 -- physprop), so they are user info the server can read.
-CreateClientConVar('mmdhl_prop_collide','world',true,true,'What new static props collide with: none, world, noactors, noplayers or all')
-CreateClientConVar('mmdhl_prop_gravity','1',true,true,'Gravity for new static props (always off when they collide with nothing)',0,1)
-CreateClientConVar('mmdhl_prop_physprop','default',true,true,'Surface material of new static props: default, wood, metal, plastic, rubber, glass, …')
+CreateClientConVar('mmdhl_prop_collide','world',true,false,'What new static props collide with: none, world, noactors, noplayers or all')
+CreateClientConVar('mmdhl_prop_gravity','1',true,false,'Gravity for new static props (always off when they collide with nothing)',0,1)
+CreateClientConVar('mmdhl_prop_physprop','default',true,false,'Surface material of new static props: default, wood, metal, plastic, rubber, glass, …')
 function P.PlacementCollision()
  local mode=GetConVar('mmdhl_prop_collide'):GetString()
  return P.CollisionModeIds[mode] and mode or P.DefaultCollision,GetConVar('mmdhl_prop_gravity'):GetBool()
@@ -166,7 +177,7 @@ function P.FullTexturesEdge()
  local caps=native and isfunction(native.GetCapabilities) and mmdhl.Decode(native.GetCapabilities())
  return istable(caps) and isnumber(caps.propFullTextures) and caps.propFullTextures or nil
 end
-local function needsUpdate() if mmdhl.ShowNativeUpdateNeeded then mmdhl.ShowNativeUpdateNeeded(L'library.full_textures.feature','2.3.1') end end
+local function needsUpdate() if mmdhl.ShowNativeUpdateNeeded then mmdhl.ShowNativeUpdateNeeded(L'library.full_textures.feature','2.4.0') end end
 -- A binary module that cannot keep full-size textures imports as before, and the player hears why once.
 function P.ImportOptions()
  local axis=options.axis:GetString() if axis~='y_up' and axis~='z_up' then axis='auto' end
@@ -178,6 +189,18 @@ function P.ImportOptions()
   if P.FullTexturesEdge() then result.full_textures=true
   elseif not P.fullTexturesNoticed then P.fullTexturesNoticed=true needsUpdate() end
  end
+ return result
+end
+-- An import that started with detailed collision used the choice: the next one is the single hull again.
+function P.ImportStarted(started)
+ if istable(started) and started.collision=='balanced' and options.collision:GetString()~='hull' then options.collision:SetString('hull') end
+end
+-- Reimport: the current options, but a prop imported with detailed collision (more than one
+-- hull; the single hull is always one) keeps it.
+function P.ReimportOptions(id)
+ local result=P.ImportOptions()
+ local entry=Lib.entries[id]
+ if entry and istable(entry.info) and (tonumber(entry.info.collision_hulls) or 1)>1 then result.collision='balanced' end
  return result
 end
 -- Turned on with a binary module that cannot keep full-size textures: it stays off.
@@ -217,6 +240,12 @@ function Lib.OnImported(status,previous)
   if saved.name==nil and parent then saved.name=parent.name..' · '..tostring(saved.preset) end
   saved.deleted=nil writeSettings(id,saved)
  end
+ -- A piece of another model (the Mesh Separator, ADR 0232): where it came from, and a character's terms of use.
+ local separated=(status.info or {}).separated_from
+ if istable(separated) then
+  saved=readSettings(id) saved.separatedFrom=separated saved.deleted=nil writeSettings(id,saved)
+  if mmdhl.terms and P.ValidID(separated.asset) then mmdhl.terms.Imported('static',id,nil,separated.asset) end
+ end
  P.RefreshRender(id)
  Lib.Refresh()
  local info=status.info or {}
@@ -226,6 +255,7 @@ function Lib.OnImported(status,previous)
  local name,triangles,hulls=tostring(info.name or L'props.import.unnamed'),string.Comma(info.triangles or 0),info.collision_hulls or 1
  local message
  if derived then message=hulls==1 and L('props.import.saved_preset_one_hull',{name=name,triangles=triangles,hulls=hulls,time=took}) or L('props.import.saved_preset',{name=name,triangles=triangles,hulls=hulls,time=took})
+ elseif separated then message=hulls==1 and L('separator.saved_one_hull',{name=name,triangles=triangles,hulls=hulls,time=took}) or L('separator.saved',{name=name,triangles=triangles,hulls=hulls,time=took})
  else message=hulls==1 and L('props.import.imported_one_hull',{name=name,triangles=triangles,hulls=hulls,time=took}) or L('props.import.imported',{name=name,triangles=triangles,hulls=hulls,time=took}) end
  if #warnings>0 then message=L('props.import.with_warnings',{message=message,count=#warnings}) end
  return message,#warnings

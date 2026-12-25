@@ -76,6 +76,7 @@ function physics()
 end
 E={} E.__index=E
 function E:GetClass() return self.class end
+function E:NearestPoint() return self:GetPos() end
 function E:SetPos(v) self.pos=v end function E:GetPos() return self.pos or Vector() end
 function E:SetAngles(a) self.ang=a end function E:GetAngles() return self.ang or Angle() end
 for _,name in ipairs({'Spawn','Activate','SetModel','SetSolid','SetMoveType','EnableCustomCollisions','SetCollisionBounds','SetNoDraw','SetTable','RemoveEffects','DeleteOnRemove','SetColor'}) do E[name]=function() end end
@@ -185,14 +186,19 @@ print('PASS: static props refuse non-finite placements, copies and attachments; 
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(STUBS + ENTITIES + r'''
 mmdhl={} include=function() end
+mmdhl.pictures={Ready=function() return true end,Ask=function() return function() return true end end}
+mmdhl.RememberRig=function() return true end
 CARRIER=false GetConVar=function() return {GetBool=function() return CARRIER end} end
 HANDLES=0 DESTROYED={}
 mmdhl.native={RequestAsset=function() return true end,AssetInfo=function() return {name='A'} end,CreateInstance=function() HANDLES=HANDLES+1 return HANDLES end,
+
  DestroyInstance=function(h) DESTROYED[#DESTROYED+1]=h end,PrepareCarrier=function() return {model='models/mmd/x/a.mdl',gma='data/mmd_hotloader/rigs/x/carrier.gma',key='x'} end}
 mmdhl.Decode=function(v,err) return v,err end
 mmdhl.FeatureAvailable=function() return true end
 mmdhl.WithSpawnDefaults=function(_,o) return table.Copy(o or {}) end
 mmdhl.FacingPlayerAngles=function() return Angle() end mmdhl.CanUseAsset=function() return true end mmdhl.ActorOptions=function(o) return o end
+mmdhl.DecodeRig=mmdhl.Decode
+mmdhl.ReadyCarrier=function() end
 mmdhl.MountPackage=function() return true end
 ''')
 attach(lua)
@@ -217,6 +223,8 @@ print('PASS: ragdoll spawns and copies that get no entity (ents.Create returns N
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(STUBS + r'''
 SERVER=false CLIENT=false mmdhl={}
+player={GetAll=function() return {} end}
+mmdhl.IsMMD=function() return true end
 WEIGHTS=nil MORPHS={{name='smile',native=-1,mmd=0},{name='blink',native=-1,mmd=1},{name='frown',native=-1,mmd=2},{name='wink',native=-1,mmd=3}}
 mmdhl.GetMorphs=function() return MORPHS end mmdhl.SetMorphWeights=function(_,w) WEIGHTS=w end mmdhl.GetMorphWeight=function() return 0 end
 weapons={GetStored=function() end}

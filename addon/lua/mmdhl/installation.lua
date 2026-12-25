@@ -96,6 +96,10 @@ local platformFiles={
  win64={client={name='gmcl_mmdhl_win64.dll'},server={name='gmsv_mmdhl_win64.dll'},runtime={name='mmdhl_runtime_win64.dll'},worker={name='mmdhl_worker.exe'},coacd={name='lib_coacd.dll'}},
  linux64={client={name='gmcl_mmdhl_linux64.dll'},server={name='gmsv_mmdhl_linux64.dll'},runtime={name='libmmdhl_runtime_linux64.so'},worker={name='mmdhl_worker_linux64'},coacd={name='lib_coacd.so'}},
 }
+-- The RTX deployment is allowed to replace or archive files at the old Windows
+-- paths. A standalone installation since 2.4 occupies none of them. The different
+-- DLL basename also keeps the Windows loader from reusing a mismatched runtime.
+local standalone={client={name='gmcl_mmdhl_vanilla_win64.dll'},server={name='gmsv_mmdhl_vanilla_win64.dll'},runtime={name='mmdhl_vanilla_runtime_win64.dll'},worker={name='mmdhl_vanilla_worker.exe'},coacd={name='mmdhl_vanilla_coacd.dll'}}
 -- The platform of this game process, or nil where no binary exists.
 local function platformOf(env)
  if env.platform~=nil then return env.platform or nil end
@@ -132,24 +136,41 @@ function M.EvaluateInstallation(policy,reader,env)
  if policy.schema~=1 or (platform=='win64' and not recommended) then warn(s,'policy_invalid','addon',L'install.error.policy_invalid') recommended=nil end
  local role=env.server and 'server' or 'client'
  local names=recommended and recommended.files or defaultFiles
- local own=reader('lua/bin/'..names[role].name,'MOD',names[role].size)
+ local own
+ if platform=='win64' then
+  -- Try the complete new family first. Never assemble a module and its
+  -- dependencies from different installations. Old builds keep their names.
+  local current,err=reader('lua/bin/'..standalone[role].name,'MOD')
+  if current or (err and err~='missing') then
+   names=standalone
+   own=current
+  elseif not env.rtxDeployed then
+   local old,why=reader('lua/bin/'..defaultFiles[role].name,'MOD')
+   if old or (why and why~='missing') then names=defaultFiles own=old end
+  end
+ else
+  own=reader('lua/bin/'..names[role].name,'MOD',names[role].size)
+ end
+ s.moduleName=names[role].name==standalone[role].name and 'mmdhl_vanilla' or 'mmdhl'
  local selected
  if own and recommended then
   for id,release in pairs(releases) do
-   if release.files[role].sha256==own.sha256 and release.files[role].size==own.size then selected=release s.installed=id break end
+   if release.files[role].name==names[role].name and release.files[role].sha256==own.sha256 and release.files[role].size==own.size then selected=release s.installed=id break end
   end
  end
  local known=selected
- selected=selected or recommended
+ if not selected and recommended and recommended.files[role].name==names[role].name then selected=recommended end
  s.expected=selected
- local files=selected and selected.files or defaultFiles
- -- The runtime the game loads. Clients load it from bin/win64. srcds_win64.exe
- -- looks beside itself first, then in bin/win64, where the native package puts it.
+ local files=selected and selected.files or names
+ -- Windows looks beside the process executable first. 2.4 ships both layouts.
+ -- A dedicated server also accepts legacy packages installed in bin/win64.
  -- On Linux the modules load it from beside themselves, in lua/bin.
  local runtime=files.runtime
  local windows=platform=='win64'
  local runtimePath,runtimeSearch=windows and 'bin/win64/'..runtime.name or 'lua/bin/'..runtime.name,windows and 'BASE_PATH' or 'MOD'
- if env.dedicated and windows then
+ if windows and s.moduleName=='mmdhl_vanilla' and env.rootGame then
+  runtimePath=runtime.name
+ elseif env.dedicated and windows then
   local function present(path) local found,err=reader(path,'BASE_PATH',runtime.size) return found~=nil or err~='missing' end
   if present(runtime.name) or not present(runtimePath) then runtimePath=runtime.name end
  end
@@ -163,6 +184,9 @@ function M.EvaluateInstallation(policy,reader,env)
   if err=='missing' and reader('lua/bin/'..runtime.name,'MOD',runtime.size) then missingAt=runtimePath runtimePath,runtimeSearch='lua/bin/'..runtime.name,'MOD' end
  end
  local checks={{role,'lua/bin/'..files[role].name,'MOD','core'}, {'runtime',runtimePath,runtimeSearch,'core'}}
+ if env.server and files.active then
+  checks[#checks+1]={'active','lua/bin/'..files.active.name,'MOD','physics'}
+ end
  if not env.server then
   checks[#checks+1]={'worker','lua/bin/'..files.worker.name,'MOD','imports'}
   -- The worker's own copy of the runtime (Windows; on Linux it is the same file).
@@ -366,7 +390,7 @@ if SERVER then
  -- The physics editor's reply channel: physics_editor.lua, which pools it too, does not load
  -- when the module does not, and net.Start refuses a name that was never pooled.
  util.AddNetworkString('mmdhl_physics_status')
- for _,name in ipairs({'mmdhl_action','mmdhl_actor_registration','mmdhl_arms_preview','mmdhl_catalog','mmdhl_collision_mesh','mmdhl_forget_assets','mmdhl_material_visibility','mmdhl_native_morph','mmdhl_native_morphs','mmdhl_notice','mmdhl_physics','mmdhl_physics_reset','mmdhl_player_clear','mmdhl_player_selection','mmdhl_prop_action','mmdhl_prop_attach','mmdhl_prop_attach_open','mmdhl_prop_catalog','mmdhl_prop_collision','mmdhl_prop_forget','mmdhl_prop_status','mmdhl_scene','mmdhl_scene_active','mmdhl_share','mmdhl_spawn_status'}) do
+ for _,name in ipairs({'mmdhl_action','mmdhl_actor_registration','mmdhl_arms_preview','mmdhl_catalog','mmdhl_collision_mesh','mmdhl_forget_assets','mmdhl_material_visibility','mmdhl_native_morph','mmdhl_native_morphs','mmdhl_notice','mmdhl_physics','mmdhl_physics_reset','mmdhl_player_clear','mmdhl_player_selection','mmdhl_prop_action','mmdhl_prop_attach','mmdhl_prop_attach_open','mmdhl_prop_catalog','mmdhl_prop_collision','mmdhl_prop_forget','mmdhl_prop_status','mmdhl_scene','mmdhl_scene_active','mmdhl_server_setting','mmdhl_share','mmdhl_spawn_status'}) do
   util.AddNetworkString(name)
   net.Receive(name,function(_,p)
    if not status or status.features.core then return end
@@ -404,8 +428,8 @@ else
 end
 local function normalize(path) return tostring(path or ''):gsub('\\','/'):gsub('/+','/'):lower() end
 -- Where a loaded file may be. The x86-64 branch starts bin/win64/gmod.exe; since
--- 2026-09-17 the main branch starts gmod_win64.exe in the game folder and still
--- loads the engine, and this runtime, from bin/win64. Native builds up to
+-- 2026-09-17 the main branch starts gmod_win64.exe in the game folder. Each
+-- executable loads its own copy of the runtime. Native builds up to
 -- 2.1.0-native.5 expect the runtime beside the executable, so the runtime may also
 -- be the file this check read, under the game folder of the loaded module (in garrysmod/
 -- when it was read through MOD: the copy in lua/bin).
@@ -456,8 +480,9 @@ local function checkLoaded(info)
  warn(status,'loaded_mismatch','module',message,nil,{identity=true,detail=module and tostring(module.sha256) or 'unknown'})
  return true
 end
+-- A game-build refresh must not clear file warnings for the separate physics module.
 local function removeIssues(feature)
- for i=#status.issues,1,-1 do if status.issues[i].feature==feature then table.remove(status.issues,i) end end
+ for i=#status.issues,1,-1 do if status.issues[i].feature==feature and status.issues[i].component~='active' then table.remove(status.issues,i) end end
 end
 function M.RefreshGameCompatibility()
  if not rawNative or not status.features.core then return end
@@ -497,7 +522,7 @@ end
 -- carry a code, as native's do, and it takes no import options. A request for a path in a
 -- folder the player always allowed for that addon needs no dialog: without the worker,
 -- native answers only those (noDialog) and refuses the rest as the guard would.
-local workerCalls={Browse=true,BeginImport=true,Reload=true,PropDerive=true,PropReload=true,FileAccessPick=true,FileAccessRequest=true,FileAccessSetEnabled=true}
+local workerCalls={Browse=true,BeginImport=true,Reload=true,PropDerive=true,PropReload=true,PropFromMesh=true,FileAccessPick=true,FileAccessRequest=true,FileAccessSetEnabled=true}
 local fileAccessCalls={FileAccessPick=true,FileAccessRequest=true,FileAccessSetEnabled=true}
 local function guardedNative(native)
  local proxy={}
@@ -518,7 +543,9 @@ local function guardedNative(native)
    if not ok then return nil,err end
    local args={...}
    if name~='Browse' and name~='Reload' and not status.features.detailedCollision then
-    local options=util.JSONToTable(args[2] or '{}') or {} options.collision='hull' args[2]=util.TableToJSON(options)
+    -- PropFromMesh takes its options first and its character second.
+    local at=name=='PropFromMesh' and 1 or 2
+    local options=util.JSONToTable(args[at] or '{}') or {} options.collision='hull' args[at]=util.TableToJSON(options)
    end
    return value(unpack(args))
   end
@@ -614,7 +641,13 @@ function M.CheckInstallation(recheck)
  if recheck and status and status.probePending then return status end
  local previous=status
  local function find(pattern) if not file.Find then return {} end local _,folders=file.Find(pattern,'BASE_PATH') return folders end
- status=M.EvaluateInstallation(policy,readerForSession(),{server=SERVER,windows=system.IsWindows(),linux=system.IsLinux(),arch=jit.arch,dedicated=SERVER and game.IsDedicated(),find=find})
+ -- A disabled RTX install still owns the legacy names. It is only safe
+ -- to use them as a 2.3 fallback when the deployed bundle is absent.
+ local windows=system.IsWindows() and jit.arch=='x64'
+ local deployed=windows and file.Read and file.Read('addons/mmd_hotloader/lua/autorun/mmdhl.lua','MOD')
+ status=M.EvaluateInstallation(policy,readerForSession(),{server=SERVER,windows=windows,linux=system.IsLinux(),arch=jit.arch,
+  dedicated=SERVER and game.IsDedicated(),find=find,rootGame=windows and file.Exists('gmod_win64.exe','BASE_PATH'),
+  rtxDeployed=type(deployed)=='string' and deployed:find('NativeLoaderRTXStart',1,true)~=nil})
  if recheck then
   -- Garry's Mod never loads a DLL twice: what did not load needs a restart.
   if not rawNative then reportMissingRuntime() promote(status) issue(status,'restart_required','module',L'install.error.restart_to_load') notifyChanged() return status end
@@ -653,7 +686,7 @@ function M.CheckInstallation(recheck)
  local own=status.files[status.realm]
  if not own or own.error=='missing' then return unloaded() end
  logIssues()
- local ok,err=pcall(require,'mmdhl')
+ local ok,err=pcall(require,status.moduleName)
  if not ok or not istable(mmdhl_native) then return unloaded(L('install.error.loader_failed',{reason=tostring(err)})) end
  rawNative=mmdhl_native
  if type(rawNative.GetInstallationInfo)=='function' then

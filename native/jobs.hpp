@@ -19,7 +19,8 @@ void parallelForSecondary(size_t count,size_t grain,const std::function<void(siz
 // Fire-and-forget work for asynchronous secondary worlds. Workers take these
 // only when no frame-critical group work is queued, and a thread waiting on a
 // synchronous group never helps with them, so the render barrier cannot stall
-// behind a physics tick. The job owns its captures.
+// behind a physics tick. The job owns its captures. It may run after the client
+// module is gone: only code of this runtime may hand one in.
 void enqueueBackground(std::function<void()>);
 // User plus kernel CPU time of the calling thread in milliseconds (wall time
 // on a saturated machine includes preemption; this does not).

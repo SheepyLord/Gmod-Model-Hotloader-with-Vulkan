@@ -1,0 +1,36 @@
+# The Garry's Mod module that runs Delirium Physics for the Model Hotloader's Dynamic Active Ragdoll (ADR 0303).
+# Built by scripts/build-active.py, which lays this crate out beside the pinned engine source (../upstream):
+# cargo run in this folder as it is in the repository finds no engine and stops.
+[package]
+name = "nldelirium"
+version = "0.7.0"
+edition = "2024"
+# This crate's own source is MIT, like the repository. The module built from it links Delirium Physics
+# (GPL-3.0-only), so the built module is conveyed under GPL-3.0-only: see README.md.
+license = "MIT"
+publish = false
+
+[lib]
+name = "nldelirium"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+delirium-sdk = { path = "../upstream/crates/delirium-sdk" }
+# The engine's own (it steps a world's agents with it): the version its lock file has, for stepping several bodies
+# side by side.
+rayon = "1"
+# For the engine's get-up clips (src/getup.rs): the engine and its data readers themselves, and the vector and
+# transform types the playroom's code is written with, at the versions the engine has.
+delirium = { path = "../upstream/crates/delirium" }
+delirium-data = { path = "../upstream/crates/delirium-data" }
+bevy_math = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_transform = { version = "=0.20.0", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 3
+# A fault inside the engine must end one body, not the game: the entry points catch it (src/lib.rs).
+panic = "unwind"
+debug = "line-tables-only"
+split-debuginfo = "packed"
+
+[workspace]

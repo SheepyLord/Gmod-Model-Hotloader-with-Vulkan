@@ -1,5 +1,7 @@
 # 02 — Character import pipeline (agent reference)
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Scope: PMX/PMD, VRM and FBX/glTF/DAE characters, from file choice to a spawnable `prop_ragdoll` carrier. Static props share the worker but are out of scope. Verified on `main` @ `9e02a27` (2.3.0); code wins over docs (§14). "cache" = `garrysmod/data/mmd_hotloader/`.
 
 ## 0. Summary

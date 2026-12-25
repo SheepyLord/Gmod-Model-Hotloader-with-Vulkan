@@ -13,6 +13,7 @@ the C++ tests; nothing needs the game, a GPU, the network or user files.
 Usage: test-character-import.py <mmdhl_worker> <mmdhl_character_import_tests> <mmdhl_vrm_tests>
 """
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -37,6 +38,8 @@ def check(ok, name):
 def main(worker, tests, vrm_tests):
     work = Path(tempfile.mkdtemp(prefix='mmdhl-character-worker-'))
     try:
+        registries = work / 'registries'
+        env = dict(os.environ, MMDHL_SOURCES_DIR=str(registries))
         fixtures = work / 'fixtures'
         subprocess.run([str(tests), '--write-fixtures', str(fixtures)], check=True, capture_output=True, timeout=120)
         subprocess.run([str(vrm_tests), '--write-fixture', str(fixtures / 'avatar.glb')], check=True, capture_output=True, timeout=120)
@@ -46,7 +49,7 @@ def main(worker, tests, vrm_tests):
             job = work / f'job{next(jobs)}'
             job.mkdir()
             (job / 'request.json').write_text(json.dumps({'source': str(source), 'cache': str(work / 'cache'), 'options': options}), encoding='utf-8')
-            run = subprocess.run([str(worker), '--request', str(job / 'request.json')], capture_output=True, timeout=300)
+            run = subprocess.run([str(worker), '--request', str(job / 'request.json')], capture_output=True, timeout=300, env=env)
             return run.returncode, json.loads((job / 'status.json').read_text(encoding='utf-8'))
 
         def probe(source):
@@ -150,14 +153,18 @@ def main(worker, tests, vrm_tests):
         # A damaged list of source paths is set aside under a new name and reported, never written over.
         tetra = work / 'tetra.obj'
         tetra.write_text('v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n', encoding='ascii')
-        for label, source, options, registry in (('character', mixamo, convert, work / 'cache' / 'sources.local.json'),
-                                                 ('static prop', tetra, {'kind': 'static'}, work / 'cache' / 'static' / 'sources.local.json')):
+        for label, source, options, name in (('character', mixamo, convert, 'characters.json'),
+                                                 ('static prop', tetra, {'kind': 'static'}, 'props.json')):
             code, s = request(source, options)
             check(code == 0 and s['state'] == 'complete' and 'registryBackup' not in s, f'registry: a readable {label} list is not reported')
+            registry, = registries.glob('*/' + name)
+            check(not list((work / 'cache').rglob('sources.local.json')), f'registry: {label} paths stay outside game data')
             registry.write_text('{"cut off": ', encoding='utf-8')
             code, s = request(source, options)
-            kept = registry.parent / str(s.get('registryBackup'))
-            check(code == 0 and s['state'] == 'complete' and str(s.get('registryBackup', '')).startswith('sources.local.json.damaged-') and kept.is_file()
+            reported = str(s.get('registryBackup', '')).replace(chr(92), '/')
+            kept = registry.parent / reported.rsplit('/', 1)[-1]
+            check(code == 0 and s['state'] == 'complete' and reported.endswith('/' + registry.parent.name + '/' + kept.name)
+                  and kept.name.startswith(name + '.damaged-') and kept.is_file()
                   and kept.read_text(encoding='utf-8') == '{"cut off": ' and list(json.loads(registry.read_text(encoding='utf-8'))) == [s['asset']],
                   f'registry: a damaged {label} list is kept beside the new one and reported')
     finally:

@@ -19,7 +19,7 @@ end
 local function propItem(id,entry) return {kind='static',asset=id,name=entry.name,settings={spawn=entry.settings and entry.settings.spawn},terms=mmdhl.terms and mmdhl.terms.ForPackage('static',id) or nil} end
 local function candidates()
  local list={}
- for id,entry in pairs(mmdhl.library and mmdhl.library.entries or {}) do if not entry.shared and W.InCache('character',id) then list[#list+1]={kind='character',id=id,entry=entry} end end
+ for id,entry in pairs(mmdhl.library and mmdhl.library.Rows() or {}) do if not entry.shared and W.InCache('character',id) then list[#list+1]={kind='character',id=id,entry=entry} end end
  for id,entry in pairs(mmdhl.props and mmdhl.props.library and mmdhl.props.library.entries or {}) do if not entry.shared and W.InCache('static',id) then list[#list+1]={kind='static',id=id,entry=entry} end end
  table.sort(list,function(a,b) if a.kind~=b.kind then return a.kind=='character' end return a.entry.name:lower()<b.entry.name:lower() end)
  return list
@@ -86,7 +86,7 @@ function mmdhl.OpenPackageExport(kind,ids)
  local lastKind
  for _,c in ipairs(all) do
   if c.kind~=lastKind then lastKind=c.kind local header=UI.label(scroll,c.kind=='static' and L'export.props' or L'export.characters',f.Small,s(24)) header:Dock(TOP) header:DockMargin(s(8),s(4),0,0) header:SetTextColor(UI.colors.muted) end
-  local shown=mmdhl.names and mmdhl.names.EntryName(c.kind,c.entry) or c.entry.name
+  local shown=mmdhl.names and mmdhl.names.EntryLabel(c.kind,c.entry) or c.entry.name
   local box=UI.checkbox(scroll,shown..(c.entry.workshop and '  ·  '..L'ui.badge.workshop' or ''),nil,f.Body,s(26)) box:Dock(TOP) box:DockMargin(s(8),0,s(8),0)
   box:SetChecked(chosen[c.kind..':'..c.id]==true) box.candidate=c box.OnChange=refreshCount
   if c.entry.workshop then box:SetTooltip(L('ui.tooltip.workshop_origin',{title=c.entry.workshop.title})) end
@@ -170,8 +170,8 @@ function mmdhl.OpenPackageExport(kind,ids)
   for _,b in ipairs(boxes) do if b:GetChecked() then
    local c=b.candidate
    items[#items+1]=c.kind=='static' and propItem(c.id,c.entry) or characterItem(c.id,c.entry)
-   local short,_,allowed=mmdhl.VrmSummary(c.entry.info)
-   if c.kind=='character' and short and allowed~=true then vrm[#vrm+1]=c.entry.name end
+   local short,_,allowed if c.kind=='character' then short,_,allowed=mmdhl.VrmSummary(mmdhl.library.Manifest(c.id)) end
+   if short and allowed~=true then vrm[#vrm+1]=c.entry.name end
   end end
   if #items==0 then status:SetText(L'export.nothing_selected') return end
   if string.Trim(title:GetValue())=='' then status:SetText(L'export.title_required') return end

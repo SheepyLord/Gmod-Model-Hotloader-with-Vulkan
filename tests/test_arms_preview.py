@@ -15,6 +15,7 @@ server.execute(r'''
 SERVER=true CLIENT=false NOW=0 RealTime=function() return NOW end
 IsValid=function(v) return v~=nil end
 mmdhl={}
+game={SinglePlayer=function() return true end}
 local reading,at REPLIES={}
 net={Receive=function(_,f) RECEIVE=f end,ReadUInt=function() at=at+1 return reading[at] end,Start=function() REPLIES[#REPLIES+1]={} end,
  WriteUInt=function(v) table.insert(REPLIES[#REPLIES],v) end,WriteString=function(v) table.insert(REPLIES[#REPLIES],v) end,Send=function() end}
@@ -30,7 +31,8 @@ mmdhl.CleanArmsParts=function(t) return t or {} end
 mmdhl.LoadAsset=function(id,cb) cb({name='A'}) end
 mmdhl.ActorOptions=function(o) return o end
 mmdhl.Decode=function(v) return v end
-mmdhl.PublishRig=function(rig) PUBLISHED[#PUBLISHED+1]=rig.key end
+mmdhl.DecodeRig=mmdhl.Decode
+mmdhl.PublishPreviewRig=function(rig) PUBLISHED[#PUBLISHED+1]=rig.key end
 mmdhl.native={PrepareCarrier=function() return {key=KEY} end}
 ''')
 server.execute('local native,L=mmdhl.native,mmdhl.L ' + definition(server, actors, " net.Receive('mmdhl_arms_preview',"))

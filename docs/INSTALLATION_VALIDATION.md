@@ -1,10 +1,8 @@
 # Native installation and game compatibility
 
-The first release of the checker required **2.1.0-native.1**. Windows x64 GMod
-is the only supported platform. Workshop supplies Lua; the GitHub package
-supplies the native files. Normal installation no longer installs a loose addon
-that could override subsequent Workshop updates. Developers can opt into that
-layout with `install.ps1 -InstallAddon`.
+The [2.4.0 release guide](RELEASE.md) covers the current names, package contents and switch
+between standalone and RTX editions. Workshop supplies the Lua code. GitHub supplies native
+downloads for Windows x64 and Linux x86-64. Development installs use `-InstallAddon`.
 
 ## What is checked
 
@@ -19,24 +17,17 @@ none (a test build from GitHub Actions or a local build, a newer release, a
 modified or damaged file, a mixed installation) is a warning that disables
 nothing; see [Native files this addon does not
 know](#native-files-this-addon-does-not-know). So is a missing or broken
-`native_policy.lua`: the files are then read but not compared. Dedicated servers
-use the runtime beside `srcds_win64.exe`, or in `bin\win64` when there is none
-beside it: the native package puts it there, and `srcds_win64.exe` searches
-`bin\win64` after its own folder, as the main branch's `gmod_win64.exe` does.
-They do not need the client-side import components. The previous unversioned
-installation is recorded as obsolete (`installApi` 0; see Update reminders).
+`native_policy.lua`: the files are then read but not compared. Windows checks the runtime beside the executable.
+The default and dev builds and the dedicated server use the game root. The x86-64 beta
+uses `bin/win64`. The worker gets a third copy. Older installations can use their original
+names and locations. The optional server physics module has its own release hash.
 
-Loading is always tried. Only three things keep the native module from loading,
-and with it every feature: no module file for this realm
-(`garrysmod/lua/bin/gmcl_mmdhl_win64.dll` or `gmsv_mmdhl_win64.dll`), a game that
-is not Windows x64 (no binary exists for it, so nothing is read), and a `require`
-that fails (Windows cannot load the module or a DLL it needs: a missing or
-damaged runtime, a missing Microsoft Visual C++ x64 Redistributable). The
-warnings that explain why (missing or unreadable files, files from different
-builds, the platform) then become its problems, beside the loader's own error
-when `require` failed (`loader_failed`).
+Code runs when a supported platform has a realm module that the system can load. A
+missing module, unsupported platform or failed `require` produces a specific problem.
+A compatibility warning never refuses the entire module. A game build without a
+profile stays visible in diagnostics, without a persistent alert. Failed checks still alert.
 
-Every Model Hotloader binary carries the ID of the build that made it
+Each C++ module, runtime and worker carries the ID of the build that made it
 (`<commit>-YYYYMMDDTHHMMSSZ`, the `build` of a release record), and Lua reads it
 from the realm module and the runtime before loading them. The two share C++
 types without a handshake, so from different builds they may fail to load or
@@ -108,7 +99,7 @@ the package's GarrysMod folder into the Garry's Mod folder itself ...").
 
 A window says it too, once per game start, in place of the corner notice: where the
 files were found, where they belong, the files that must exist afterwards
-(`bin\win64\mmdhl_runtime_win64.dll`, `garrysmod\lua\bin\gmcl_mmdhl_win64.dll`),
+(`bin\win64\mmdhl_vanilla_runtime_win64.dll`, `garrysmod\lua\bin\gmcl_mmdhl_vanilla_win64.dll`),
 **Installation guide** (the README's install steps), **Don't show this again** and
 **Close**. Later maps of the same run get the corner notice (`install.notice_misplaced`),
 which opens the window. **Don't show this again** stores the path found in
@@ -258,6 +249,10 @@ worker or CoACD that fails the self-test, and a game build that fails its checks
 
 ## Game updates
 
+Since 2.4, a new engine build alone stays in the full installation details and console.
+A failed compatibility check still raises a warning. The descriptions of earlier releases
+below refer to the former shared Windows names and notification behavior.
+
 The installer writes custom `mmdhl` module/runtime/worker names and CoACD in the
 Lua module directory; it does not replace vanilla DLLs. Normal Steam updates
 should retain these separate files. File survival and ABI compatibility are
@@ -351,50 +346,9 @@ libraries are retried after map load.
 
 ## Release workflow
 
-1. Set `MMDHL_RELEASE` when configuring a new immutable native release. CMake
-   gives all components one build ID; `GetCapabilities()` also exposes it.
-2. Build the Release configuration. The `mmdhl_native_manifest` target generates
-   `native_policy.lua` and `build/bin/Release/native-release.json` from the actual
-   outputs. Existing release records are retained. `approved` and `recommended`
-   in the Lua policy decide which releases run without a warning and which one
-   the update reminder offers; removing an ID from `approved` gives that release a
-   warning (it still runs). Do not remove old records needed to diagnose obsolete
-   installs.
-3. Run native, policy, installer and owned-game validation. Run
-   `python scripts/native_manifest.py --check` before packaging. For the drop-in
-   packages, build DXVK with `scripts/build-dxvk.ps1` and record it with
-   `python scripts/native_manifest.py --renderer build-dxvk/src/d3d9/d3d9.dll`
-   (the release record's optional `renderer` entry; see `DXVK_PACKAGE.md`).
-4. Package with `python scripts/package.py --version 2.1.0-native.1`. The label
-   must match the compiled identity. Existing release archive labels cannot be
-   overwritten. Installer checks both source and destination hashes and refuses
-   running games/workers. Recognized loose addons are backed up outside mounted
-   addons; conflicting or ambiguous folders are left intact with instructions.
-5. Publish the matching immutable GitHub release first, then publish Workshop
-   Lua and its policy. Lua-only releases retain native approvals. The scripts
-   above do not upload anything. For a release built by the "Build drop-in
-   package" Action, `python scripts/publish-native-release.py publish --run <id>
-   --notes whats-new.md` checks the run's packages against their record, appends
-   it to `native_policy.lua` as the recommended release, runs the policy and Lua
-   checks and builds `addon.gma` from the committed addon folder; only then does
-   it create the GitHub release (zips with fixed times, so a rerun makes the same
-   bytes) and push main (`--dry-run` only checks, builds and prints). It never
-   replaces or deletes an existing release, tag or record: an existing tag must
-   name the run's commit, and a release an interrupted publish left (a draft or
-   one without a zip) is completed only when it holds nothing else. A rerun after
-   a failed push pushes the publication commit. `supersede <label> --note
-   note.md` puts a note at the top of an older release. Uploading `addon.gma` to
-   the Workshop stays manual.
-
-For an engine-only update, `validate-render-abi.py --emit-profile` can emit a
-profile when the renderer audit and the additional VPhysics/material/shader
-code/data checks are unchanged. Its baseline/candidate directories must contain
-all the named libraries. If evidence changed, inspect the affected ABI and run
-in-game tests before using `compatibility_profiles.py --audited` with reviewed
-guard RVAs. `--append` preserves other supported profiles. Never use `--audited`
-merely to bypass a failing game. Publish this Lua profile without changing the
-native release if its compiled ABI remains valid; changed layouts require native
-implementation and a new binary release. New policy takes effect after restart.
+Use [the release procedure](RELEASE.md). The current workflow checks the four release ZIPs,
+the two versions of the GMA, and their unpacked contents. The approved hashes only change in
+the final publication commit. The following historical checks predate this workflow.
 
 ## Interfaces and validation
 

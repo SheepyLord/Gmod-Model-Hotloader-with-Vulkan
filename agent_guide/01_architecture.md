@@ -1,5 +1,7 @@
 # 01 — Architecture and structure diagrams
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 The whole system on one page: what ships, which process runs what, how an import becomes a
 character in the game, and which identities tie the pieces together. The text after each
 diagram names the chapter that owns the details. Verified against `main` @ `9e02a27` (release 2.3.0).

@@ -2,6 +2,10 @@
 #include "runtime.hpp"
 namespace mmd {
 fs::path sharedPath(const fs::path& cache,const std::string& relative);
+// A file of the cache by its path there: its size and when it was written last (seconds since 1970), or nothing when it is
+// no file of it. It is not opened: an antivirus reads what is opened, which took 4 to 7 ms for each file.
+struct CachedFile {uint64_t size=0;int64_t time=0;};
+std::optional<CachedFile> cachedFile(const fs::path& cache,const std::string& relative);
 Json sharedManifest(const fs::path& cache,const std::string& asset,const Json& rigs,bool sourceOnly);
 void validateSharedFile(const std::string& relative,std::span<const unsigned char> bytes);
 std::string mountablePackage(const fs::path& cache,const std::string& relative);

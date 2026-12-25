@@ -106,11 +106,14 @@ text,_,details,pending=summary()
 assert(text==unrecognized,'files this addon does not know did not read as one warning line: '..text)
 assert(pending==#fresh and shown(),'files this addon does not know raised nothing: '..pending)
 for _,v in ipairs(fresh) do assert(has(details,v.message),'the details lost '..v.code) end
--- Beside another warning (a game build no profile describes) the line comes first; it keeps its own.
+-- A game update alone remains in details, without raising the banner.
 local untested=warning('game_unverified',L('install.warning.game_untested',{libraries='engine.dll'}),'rendering',{component='game'})
 S=status({fresh[1],untested})
-text,_,_,pending=summary()
-assert(text:find(unrecognized,1,true)==1 and has(text,untested.message) and not text:find(binary,1,true) and pending==2,text)
+text,_,details,pending=summary()
+assert(text==unrecognized and has(details,untested.message) and pending==1,text)
+S=status({untested})
+text,_,details,pending=summary()
+assert(text=='' and has(details,untested.message) and pending==0 and not shown(),text)
 
 -- Dismiss hides them until the files change: the same files stay hidden; another build of the
 -- module (another size and SHA-256, the same sentence) brings the banner back. The installation

@@ -44,6 +44,7 @@ CLIENT_ON,SERVER_ON=(True,True,True,True,False),(True,False,False,False,True)
 policy=lua_policy(ROOT/'addon/lua/mmdhl/native_policy.lua')
 release=policy['releases'][policy['recommended']]
 NAMES={key:record['name'] for key,record in release['files'].items()}
+REQUIRE='require mmdhl_vanilla' if '_vanilla_' in NAMES['client'] else 'require mmdhl'
 CLIENT,SERVER='MOD/lua/bin/'+NAMES['client'],'MOD/lua/bin/'+NAMES['server']
 RUNTIME,COPY='BASE_PATH/bin/win64/'+NAMES['runtime'],'MOD/lua/bin/'+NAMES['runtime']
 WORKER,COACD='MOD/lua/bin/'+NAMES['worker'],'MOD/lua/bin/'+NAMES['coacd']
@@ -205,8 +206,9 @@ for label,older in (('2.1.0-native.12',True),('2.2.0',True),('2.3.1',False),('10
 # hashes, one build ID in the module and the runtime): every feature stays on, one identity
 # warning per file, no release is installed and no update is offered (the loaded module's own
 # label decides that, see test_native_update_session.py).
-FRESH='feedfacecafe-20261009T120000Z'
+FRESH='feedfacecafe-20981009T120000Z'
 SHAS={CLIENT:'a'*64,SERVER:'b'*64,RUNTIME:'c'*64,COPY:'c'*64,WORKER:'d'*64,COACD:'e'*64}
+if 'active' in NAMES: SHAS['MOD/lua/bin/'+NAMES['active']]='f'*64
 def fresh(server=False,builds=None):
     files=installed(server)
     for key,f in files.items():
@@ -215,7 +217,7 @@ def fresh(server=False,builds=None):
     return files
 for server in (False,True):
     s,_=evaluate(fresh(server),server=server)
-    keys=['server','runtime'] if server else ['client','runtime','worker','workerRuntime','coacd']
+    keys=['server','runtime']+(['active'] if 'active' in NAMES else []) if server else ['client','runtime','worker','workerRuntime','coacd']
     assert features(s)==(SERVER_ON if server else CLIENT_ON) and not s.blocked and s.unverified and s.installed is None and s.update is None,server
     assert codes(s)==['damaged_or_unrecognized']*len(keys) and [v.component for v in listed(s.issues)]==keys,codes(s)
     assert all(v.warning is True and v.identity is True and v.cause is None and v.detail==f'{s.files[v.component].actual.size}:{s.files[v.component].actual.sha256}' for v in listed(s.issues))
@@ -468,27 +470,27 @@ def same(M,a,b): return M.Localize(a)==M.Localize(b)
 # The recommended release loads; imports wait for the worker's self-test.
 lua_,g,M,ok=session();s=M.GetInstallationStatus()
 assert ok is True and M.native is not None and codes(s)==[] and s.features.core and s.features.rendering and s.probePending and not s.features.imports
-assert events(g)==['require mmdhl'] and g.CHECKS==1
+assert events(g)==[REQUIRE] and g.CHECKS==1
 g.ANSWER(convert(worker(),lua_));assert s.features.imports and s.features.detailedCollision and codes(s)==[] and M.FeatureAvailable('imports') is True and M.loadError is None
 
 # A module and a runtime from two builds (files this addon does not know): the warning reaches the
 # console before require, which is still tried; the module runs when it loads.
 A,B='0123456789ab-20261001T120000Z','ba9876543210-20261008T120000Z'
 two_builds=fresh(builds={CLIENT:A,RUNTIME:B,COPY:B})
-mixed_info=identity({'sha256':SHAS[CLIENT]},{'sha256':SHAS[RUNTIME]},label='2.3.0',build=A)
+mixed_info=identity({'sha256':SHAS[CLIENT]},{'sha256':SHAS[RUNTIME]},label=policy['recommended'],build=A)
 lua_,g,M,ok=session(two_builds,{CLIENT:A,RUNTIME:B,COPY:B},info=mixed_info);s=M.GetInstallationStatus()
 mixed=issue(s,'mixed_builds')
 assert ok is True and M.native is not None and s.features.core and s.features.rendering and len(mixed)==1 and mixed[0].warning is True and M.loadError is None,codes(s)
 assert same(M,mixed[0].message,L('install.warning.mixed_builds',module='lua/bin/'+NAMES['client'],build=A,runtime='bin/win64/'+NAMES['runtime'],runtimeBuild=B))
 order=events(g)
-assert order.index(console(M,mixed[0]))<order.index('require mmdhl') and order.count('require mmdhl')==1,order
-assert all(order.index(console(M,v))<order.index('require mmdhl') for v in listed(s.issues)),'a warning reached the console after require'
+assert order.index(console(M,mixed[0]))<order.index(REQUIRE) and order.count(REQUIRE)==1,order
+assert all(order.index(console(M,v))<order.index(REQUIRE) for v in listed(s.issues)),'a warning reached the console after require'
 assert 'loaded_mismatch' not in codes(s) and s.installed is None and s.unverified
 # When require then fails, the mixed builds are the reason, beside the loader's error.
 lua_,g,M,ok=session(two_builds,{CLIENT:A,RUNTIME:B,COPY:B},info=mixed_info,require_error="Couldn't load module library!");s=M.GetInstallationStatus()
 mixed=issue(s,'mixed_builds')[0];order=events(g)
 assert ok is False and M.native is None and not any(features(s)) and s.blocked and same(M,M.loadError,mixed.message) and mixed.warning is None,codes(s)
-assert order.index(console(M,mixed))<order.index('require mmdhl')
+assert order.index(console(M,mixed))<order.index(REQUIRE)
 loader=issue(s,'loader_failed');assert len(loader)==1 and loader[0].warning is None and same(M,loader[0].message,L('install.error.loader_failed',reason="Couldn't load module library!"))
 assert all(v.warning is True for v in listed(s.issues) if v.code=='damaged_or_unrecognized'),'files this addon does not know became problems'
 assert M.FeatureAvailable('core')==(False,M.loadError) and M.FeatureAvailable('imports')[0] is False
@@ -496,32 +498,32 @@ assert M.FeatureAvailable('core')==(False,M.loadError) and M.FeatureAvailable('i
 # worker's self-test judged by its runtime copy's bytes. When Windows refuses it (a missing Visual C++
 # runtime), its files explain nothing: the loader's error is the reason and they stay warnings.
 one_build={CLIENT:FRESH,RUNTIME:FRESH,COPY:FRESH}
-fresh_info=identity({'sha256':SHAS[CLIENT]},{'sha256':SHAS[RUNTIME]},label='2.3.0',build=FRESH)
+fresh_info=identity({'sha256':SHAS[CLIENT]},{'sha256':SHAS[RUNTIME]},label=policy['recommended'],build=FRESH)
 lua_,g,M,ok=session(fresh(builds=one_build),one_build,info=fresh_info);s=M.GetInstallationStatus()
 assert ok is True and M.native is not None and s.features.core and s.features.rendering and s.probePending and codes(s)==['damaged_or_unrecognized']*5,codes(s)
-g.ANSWER(convert(worker(build=FRESH,runtime_sha=SHAS[COPY],label='2.3.0'),lua_))
+g.ANSWER(convert(worker(build=FRESH,runtime_sha=SHAS[COPY],label=policy['recommended']),lua_))
 assert s.features.imports and s.features.detailedCollision and codes(s)==['damaged_or_unrecognized']*5 and M.FeatureAvailable('imports') is True and M.loadError is None,codes(s)
-assert M.NativeReleaseAtLeast('2.3.0') is True and M.NativeReleaseAtLeast('2.4.0') is False and s.installed is None and s.update is None
+assert M.NativeReleaseAtLeast('2.3.0') is True and M.NativeReleaseAtLeast('3.0.0') is False and s.installed is None and s.update is None
 lua_,g,M,ok=session(fresh(builds=one_build),one_build,info=fresh_info,require_error='The specified procedure could not be found.');s=M.GetInstallationStatus()
 refused=L('install.error.loader_failed',reason='The specified procedure could not be found.')
-assert ok is False and 'require mmdhl' in events(g) and codes(s)==['damaged_or_unrecognized']*5+['loader_failed'] and same(M,M.loadError,refused),codes(s)
+assert ok is False and REQUIRE in events(g) and codes(s)==['damaged_or_unrecognized']*5+['loader_failed'] and same(M,M.loadError,refused),codes(s)
 assert all(v.warning is True for v in listed(s.issues)[:5]) and not any(features(s))
 
 # No module file for this realm: nothing to load, require is never called.
 files=installed();del files[CLIENT]
 lua_,g,M,ok=session(files);s=M.GetInstallationStatus()
 missing=L('install.error.file_missing',path='lua/bin/'+NAMES['client'])
-assert ok is False and 'require mmdhl' not in events(g) and M.native is None and not any(features(s)) and s.blocked,events(g)
+assert ok is False and REQUIRE not in events(g) and M.native is None and not any(features(s)) and s.blocked,events(g)
 assert codes(s)==['missing'] and s.issues[1].warning is None and same(M,M.loadError,missing)
 # A missing runtime beside a module: require is tried. The module runs when it loads (Windows found a
 # runtime elsewhere), with the warning; when it does not load, the missing runtime is the reason.
 files=installed();del files[RUNTIME]
 elsewhere=identity(runtime_at='C:\\Windows\\System32\\'+NAMES['runtime'])
 lua_,g,M,ok=session(files,info=elsewhere);s=M.GetInstallationStatus()
-assert ok is True and M.native is not None and s.features.core and s.features.rendering and 'require mmdhl' in events(g),codes(s)
+assert ok is True and M.native is not None and s.features.core and s.features.rendering and REQUIRE in events(g),codes(s)
 assert issue(s,'missing')[0].warning is True and issue(s,'missing')[0].component=='runtime' and issue(s,'loaded_mismatch')[0].warning is True and M.loadError is None
 lua_,g,M,ok=session(files,require_error='The specified module could not be found.');s=M.GetInstallationStatus()
-assert ok is False and 'require mmdhl' in events(g) and codes(s)==['missing','loader_failed'] and s.issues[1].warning is None
+assert ok is False and REQUIRE in events(g) and codes(s)==['missing','loader_failed'] and s.issues[1].warning is None
 assert same(M,M.loadError,L('install.error.file_missing',path='bin/win64/'+NAMES['runtime'])) and not any(features(s))
 # The GMod native loader's layout: no runtime in bin/win64, and the module loads with the copy in
 # lua/bin, which the loader loaded first. That copy is the runtime: nothing is missing and nothing
@@ -532,19 +534,19 @@ for server in (False,True):
     from_lua_bin=identity(server=server,runtime_at=GAME+'garrysmod\\lua\\bin\\'+NAMES['runtime'])
     lua_,g,M,ok=session(files,server=server,info=from_lua_bin);s=M.GetInstallationStatus()
     assert ok is True and M.native is not None and codes(s)==[] and s.features.core and M.loadError is None and s.installed==policy['recommended'],codes(s)
-    assert events(g)==['require mmdhl'],events(g)
+    assert events(g)==[REQUIRE],events(g)
     if not server: g.ANSWER(convert(worker(),lua_));assert codes(s)==[] and s.features.imports,codes(s)
-    s=M.CheckInstallation(True);assert codes(s)==[] and s.features.core and events(g)==['require mmdhl'],(codes(s),events(g))
+    s=M.CheckInstallation(True);assert codes(s)==[] and s.features.core and events(g)==[REQUIRE],(codes(s),events(g))
 
 # Another platform: nothing is read and nothing loads; the platform is the reason.
 for windows,linux,arch in ((False,False,'x64'),(True,False,'x86'),(False,True,'x86')):
     lua_,g,M,ok=session(windows=windows,arch=arch,linux=linux);s=M.GetInstallationStatus()
-    assert ok is False and 'require mmdhl' not in events(g) and len(g.LOOKED)==0 and not any(features(s)) and codes(s)==['unsupported_platform'] and s.issues[1].warning is None
+    assert ok is False and REQUIRE not in events(g) and len(g.LOOKED)==0 and not any(features(s)) and codes(s)==['unsupported_platform'] and s.issues[1].warning is None
     assert same(M,M.loadError,L('install.error.unsupported_platform'))
 # A broken policy: require is tried; the files on disk identify the loaded module (status.expected nil).
 for broken in ({'schema':1},dict(policy,recommended='0.0.0')):
     lua_,g,M,ok=session(p=broken);s=M.GetInstallationStatus()
-    assert ok is True and 'require mmdhl' in events(g) and M.native is not None and s.features.core and s.features.rendering and s.expected is None,codes(s)
+    assert ok is True and REQUIRE in events(g) and M.native is not None and s.features.core and s.features.rendering and s.expected is None,codes(s)
     assert codes(s)==['policy_invalid'] and s.issues[1].warning is True and s.update is None and M.loadError is None
     assert M.NativeReleaseAtLeast(release['release']) is True and M.NativeReleaseAtLeast('99.0.0') is False
     # identitiesMatch ran: a runtime loaded elsewhere is told, another interface too, without an error.
@@ -594,13 +596,13 @@ lua_,g,M,ok=session(files);assert ok is False
 g.PY_DISK[CLIENT]=convert({'size':release['files']['client']['size'],'sha256':release['files']['client']['sha256']},lua_)
 s=M.CheckInstallation(True)
 assert codes(s)==['restart_required'] and s.issues[1].warning is None and same(M,s.issues[1].message,L('install.error.restart_to_load')) and not any(features(s))
-assert same(M,M.loadError,L('install.error.restart_to_load')) and 'require mmdhl' not in events(g) and M.native is None
+assert same(M,M.loadError,L('install.error.restart_to_load')) and REQUIRE not in events(g) and M.native is None
 # The self-test's warning carries over: imports stay on.
 lua_,g,M,ok=session()
 g.ANSWER(convert(worker(build='0123456789ab-20200101T000000Z'),lua_));s=M.GetInstallationStatus()
 assert s.features.imports and codes(s)==['mixed_installation'] and s.issues[1].probe and s.issues[1].identity and s.issues[1].warning
 s=M.CheckInstallation(True)
-assert codes(s)==['mixed_installation'] and s.issues[1].probe and s.issues[1].warning and s.features.imports and M.FeatureAvailable('imports') is True and events(g).count('require mmdhl')==1
+assert codes(s)==['mixed_installation'] and s.issues[1].probe and s.issues[1].warning and s.features.imports and M.FeatureAvailable('imports') is True and events(g).count(REQUIRE)==1
 # A failed self-test carries over too: imports stay off with its reason, no restart is promised.
 lua_,g,M,ok=session()
 g.ANSWER(False,'Worker self-test failed: exit code 3')
@@ -668,7 +670,7 @@ s=wrong(files);assert 'misplaced_package' not in codes(s),codes(s)
 files={k:v for k,v in installed().items() if k not in (CLIENT,RUNTIME)}
 files['BASE_PATH/garrysmod/garrysmod/lua/bin/'+MODULE_FILE]=stray()
 lua_,g,M2,ok=session(files);s=M2.GetInstallationStatus()
-assert ok is False and 'require mmdhl' not in events(g) and not s.features.core,events(g)
+assert ok is False and REQUIRE not in events(g) and not s.features.core,events(g)
 misplaced_issue=issue(s,'misplaced_package')[0]
 assert not misplaced_issue.warning and M2.loadError==misplaced_issue.message,(M2.Localize(M2.loadError),codes(s))
 print('PASS: a package unpacked into garrysmod, the addons folder, a nested GarrysMod folder or a release folder is found and named first; a stray copy beside a working installation is not')

@@ -8,9 +8,13 @@ end
 mmdhl.IsCarrierModel=carrierPath
 local function available(rig)
  if not rig or not mmdhl.IsLoadableRig(rig) then return nil,L'persistence.error.carrier_outdated' end
- if SERVER and not mmdhl.CanUseAsset(nil,rig.asset) then return nil,L'persistence.error.asset_not_approved' end
+ if SERVER and not mmdhl.CanUseAsset(nil,rig.asset) then
+  if not mmdhl.RestoreWorkshopCarrier then return nil,L'persistence.error.asset_not_approved' end
+  local new,err=mmdhl.RestoreWorkshopCarrier(rig) if not new then return nil,err end
+  rig=new
+ end
  if rig.materialGma and not mmdhl.MountPackage(rig.materialGma) then return nil,L'persistence.error.mount_materials' end
- if not mmdhl.MountPackage('data/mmd_hotloader/rigs/'..rig.key..'/carrier.gma') then return nil,L'persistence.error.mount_carrier' end
+ if not mmdhl.MountPackage('data/mmd_hotloader/rigs/'..rig.key..'/carrier.gma',rig.model) then return nil,L'persistence.error.mount_carrier' end
  return rig
 end
 function mmdhl.EnsureModel(model)
@@ -95,12 +99,18 @@ function mmdhl.CleanNativeState(state)
  return out
 end
 local function optionsFor(rig,state)
- local o=table.Copy(state and state.options or {})
+ -- The manifest among saved options, 350 KB of tables, is replaced below: it is not copied for that.
+ local given=state and state.options or {} local manifest=given.rigManifest given.rigManifest=nil
+ local o=table.Copy(given) given.rigManifest=manifest
  o.backend='source' o.role=rig.role or 'ragdoll' o.scale=rig.scale*.0254 o.scaleMultiplier=nil o.height=nil
  o.mass=rig.mass o.rigManifest=rig
  return o
 end
-local variants={}
+mmdhl.restoreVariants=mmdhl.restoreVariants or {}
+local variants=mmdhl.restoreVariants
+hook.Add('MMDHL.AssetForgotten','MMDHL.RestoreVariants',function(id)
+ for key,rig in pairs(variants) do if rig.asset==id then variants[key]=nil end end
+end)
 local function rigForClass(rig,class,state)
  local role=class=='npc_citizen' and 'citizen' or class=='npc_combine_s' and 'combine'
  if not role or rig.role==role then return rig,optionsFor(rig,state) end
@@ -111,6 +121,7 @@ local function rigForClass(rig,class,state)
   (rig.animation and rig.animation.profile:find('_male$') and 'male') or 'female'
  local key=rig.key..':'..role..':'..gender
  local converted=variants[key]
+ if converted and (not mmdhl.InCache('rigs/'..converted.key..'/rig.json') or not available(converted)) then variants[key]=nil converted=nil end
  local o=optionsFor(rig,state) o.role=role o.gender=gender o.rigManifest=nil
  -- A new fit takes the server's current bone pins, not those a save or dupe carries.
  o.boneMap=mmdhl.SavedBoneMap and mmdhl.SavedBoneMap(rig.asset) or nil
@@ -125,6 +136,7 @@ local function rigForClass(rig,class,state)
   end
   if not raw then return nil,e end
   converted=util.JSONToTable(raw)
+  if not mmdhl.RememberRig(converted) then return nil,L'persistence.error.carrier_outdated' end
   local mounted,error=available(converted) if not mounted then return nil,error end
   variants[key]=converted
   mmdhl.RegisterActor(converted) mmdhl.PublishRig(converted)
@@ -191,7 +203,7 @@ function mmdhl.BindEntity(ent,state)
   for _,key in ipairs({'MMDHLAsset','MMDHLRig','MMDHLRole'}) do ent:SetNW2String(key,'') end
   return true -- Native c_arms rendering; no world renderer or secondary world.
  end
- if state and state.asset~=rig.asset then return false,L'persistence.error.appearance_mismatch' end
+ if state and state.asset~=rig.asset and not (mmdhl.WorkshopRestoreTarget and mmdhl.WorkshopRestoreTarget(state.asset)==rig.asset) then return false,L'persistence.error.appearance_mismatch' end
  if ent:GetNW2String('MMDHLRig','')~=rig.key then
   local result,error=mmdhl.AttachNative(ent,rig.asset,optionsFor(rig,state))
   if not result then return false,error end
@@ -210,9 +222,15 @@ end
 local function report(ent,err)
  if err and ent.MMDHLBindingError~=err then ent.MMDHLBindingError=err ErrorNoHalt('[Model Hotloader restore] '..mmdhl.Localize(tostring(err))..'\n') end
 end
+local binding=setmetatable({},{__mode='k'})
 local function afterSpawn(ent,state)
+ -- A spawn sets the model twice: once is enough, as long as nothing else is asked for in between.
+ if state==nil and binding[ent] then return end
+ binding[ent]=state==nil or nil
  timer.Simple(0,function()
-  if not IsValid(ent) or not carrierPath(ent:GetModel()) then return end
+  binding[ent]=nil
+  -- (The hidden physics of a model that wears a character, 18 entities with its name, are no characters: mmdhl.IsMMD.)
+  if not IsValid(ent) or ent:GetClass()=='phys_bone_follower' or not carrierPath(ent:GetModel()) then return end
   local ok,err=mmdhl.BindEntity(ent,state) if not ok then report(ent,err) end
  end)
 end
@@ -240,9 +258,25 @@ if not mmdhl.PersistentSetModel then
   if not rig then report(ent,err) return original(ent,path,...) end
   local converted,options=rigForClass(rig,ent:GetClass())
   if not converted then report(ent,options) return original(ent,path,...) end
+  -- A saved NPC or player-model entry published from metadata (the NPC tab, the player's model,
+  -- a save, a dupe, a tool) loads here, right before its first use (ADR 0099).
+  if mmdhl.PrepareRegisteredActor and mmdhl.PrepareRegisteredActor(converted.model)==false then report(ent,L'persistence.error.mount_carrier') end
+  if mmdhl.NoteActorUse then mmdhl.NoteActorUse(converted.asset) end
   local result=original(ent,converted.model,...)
   afterSpawn(ent)
   return result
+ end
+end
+-- A gamemode precaches the player's model before SetModel (Sandbox's player class), and addons
+-- check models with util.IsValidModel: a character published from metadata is mounted first.
+if not mmdhl.PersistentModelChecks then
+ mmdhl.PersistentModelChecks=true
+ for _,name in ipairs({'PrecacheModel','IsValidModel'}) do
+  local check=util[name]
+  util[name]=function(path,...)
+   if carrierPath(path) and mmdhl.EnsureModel then local rig=mmdhl.EnsureModel(path) if rig then path=rig.model end end
+   return check(path,...)
+  end
  end
 end
 hook.Add('OnEntityCreated','MMDHL.BindCachedModel',function(ent)
@@ -268,6 +302,7 @@ if not mmdhl.PersistenceDuplicator then
    local rig,err=mmdhl.EnsureModel(data.Model)
    if not rig then error(mmdhl.Localize(err)) end
    if not mmdhl.CanUseAsset(p,rig.asset) then error(mmdhl.Localize(L'persistence.error.model_not_approved')) end
+   if rig.model~=data.Model:lower() then data=table.Copy(data) data.Model=rig.model end
   end
   return create(p,data,...)
  end
@@ -297,6 +332,6 @@ end
 duplicator.RegisterEntityModifier('MMDHLNative',function(p,ent,state)
  if not IsValid(ent) then return end
  local clean,why=mmdhl.CleanNativeState(state) if not clean then report(ent,why) return end
- if not mmdhl.CanUseAsset(p,clean.asset) then return end
+ if not mmdhl.CanUseAsset(p,clean.asset) and not (mmdhl.WorkshopRestoreTarget and mmdhl.WorkshopRestoreTarget(clean.asset)) then return end
  local ok,err=mmdhl.BindEntity(ent,clean) if not ok then report(ent,err) end
 end)

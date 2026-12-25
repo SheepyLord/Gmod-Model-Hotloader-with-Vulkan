@@ -1,0 +1,33 @@
+# Model Hotloader 2.4.0 port review
+
+25 December 2026. The comparison used standalone `bed4582` and [the RTX package's Alive 6 snapshot](https://github.com/SheepyLord/Gmod-Workshop-RTX-Remix/commit/e2dabe5b572f098c32b210fb3bece335178002bd). The RTX input index supplied a digest for every imported native and add-on source file. Renderer-specific features continue to check for their runtime.
+
+## Findings addressed
+
+| Finding | Change and check |
+| --- | --- |
+| An RTX install can retain, replace or archive files at the legacy Windows paths, even if its add-ons are inactive. Identical Lua paths can also shadow one another. | Use an independent Windows binary family, private mounted Lua paths and one live decision per realm. Preserve all public save classes, installed content and previous native approvals. Test both editions on one test copy. |
+| The main Windows game could not load the runtime with only the beta and worker copies. | Put an identical runtime next to the game executable too. Check the actual loaded path and both package variants. |
+| Updating the compatibility report could clear a warning about the separate physics binary. | Preserve native-file warnings across game checks. Keep a game update alone in diagnostics. Verify both mixed installations and the normal settings screen. |
+| A file resized within one timestamp could pass an in-session Workshop cache check. An unavailable backup or a failed restore could lose a player's choices. | Compare the live size, verify the preserved settings and retain a failed restore for the next scan. Include the failed-write case in the Workshop regression tests. |
+| Broadcasting a catalog without a recipient tried to access a missing player. | Maintain independent cancellation state for a broadcast and each joining player. Test both delivery paths. |
+| Linux static toolchains can have distinct error-category objects in the runtime and its caller. Windows-backed Linux mounts can briefly report an inconsistent size while a metadata file is being replaced. | Classify POSIX errors by category and value across module boundaries. Retry inconsistent JSON reads with bounded backoff. Keep hard failures for persistent errors. The read/write test passed five consecutive runs on a shared mount. |
+| The original Windows-only test assumed the private registry lived at a Windows display path. | Check platform-relative display paths and the actual backed-up bytes. Isolate all worker test registries from user data. |
+
+## Local checks
+
+| Check | Result |
+| --- | --- |
+| Windows x64 Release | 53 of 53 CTest checks, standalone validation and installer fixture passed |
+| Linux x86-64 in the pinned manylinux container | 51 of 51 CTest checks and the ToGL export check passed. The highest required glibc version checked for the core, worker, solver and shim was 2.28 |
+| Active ragdoll module | 26 Rust checks on each platform |
+| Offline suite | 58 scripts including 331 LuaJIT scenarios. 2,523 phrases in seven languages with no localization errors or warnings |
+| Windows public build 27128702 | Direct3D 9 and Vulkan. With the RTX distribution present, checked active RTX, the loader off switch, Remix off, removal of the configured RTX source and uninstallation. The original standalone files retained their hashes |
+| Windows dev build 27327625 | Vulkan. Both realms, imported NPC and ragdoll, tools, voice list and character motion passed |
+| Windows x86-64 beta copy 27102206 | The 2.4.0 package and the earlier 2.3.0 native download each spawned a character and a ragdoll. The old download received the update offer |
+
+The test used a private mount helper for the real GMA on isolated, Workshop-disabled copies of the game. Each run checked the loaded modules, console and settings restoration. Local tests cover Windows gameplay and Linux builds and simulations. They do not establish live Linux gameplay or compatibility with every third-party server.
+
+The elevated-floor simulation on Linux showed one short corrective movement in the fourth second. The test checks the correction separately, then requires five seconds under the original 0.5 joule rest limit. The Windows rest test is unchanged. This adjustment changes only the test.
+
+See [the release procedure](RELEASE.md) for verification of the GitHub build and the Steam upload.

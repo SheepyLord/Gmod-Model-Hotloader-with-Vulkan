@@ -1,4 +1,5 @@
 #include "rig.hpp"
+#include "sharing.hpp"
 #include "physics_profile.hpp"
 #include "rig_animation.hpp"
 #include "rig_geometry.hpp"
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <sstream>
@@ -68,6 +70,35 @@ float resolveSourceScale(const Json& options,float height){
  else if(options.contains("height"))value=options.at("height").get<float>()/std::max(height,.001f);
  if(!std::isfinite(value)||value<.001f||value>10000)throw std::runtime_error("Invalid model scale");
  return value;
+}
+// Physical fingers (P1 of the RTX package's plan): with options.palmHands each hand body ends at the knuckles, the
+// fingers being simulated apart from the game's physics. The fitted hull reaches the straight fingertips (a paddle in
+// every surveyed rig); its points past the plane through the knuckles (the mean of fingers 1-4, along the direction
+// to the middle finger's) are moved back onto it. Only the hand bodies change, so the carrier's key does too.
+static void palmHands(Rig& r,const Json& options){
+ if(!options.is_object()||!options.value("palmHands",false))return;
+ auto find=[&](const std::string& name){for(size_t i=0;i<r.bones.size();i++)if(r.bones[i].name==name)return int(i);return -1;};
+ for(const char* side:{"L_","R_"}){
+  const int hand=find(std::string("ValveBiped.Bip01_")+side+"Hand");
+  if(hand<0||r.bones[size_t(hand)].physics<0)continue;
+  const btTransform inverse=r.bones[size_t(hand)].rest.inverse();
+  const int middle=find(std::string("ValveBiped.Bip01_")+side+"Finger2");
+  if(middle<0)continue;
+  btVector3 dir=inverse*r.bones[size_t(middle)].rest.getOrigin();
+  if(dir.length2()<1e-10f)continue;dir.normalize();
+  float reach=0;int count=0;
+  for(int digit=1;digit<=4;digit++){int f=find(std::string("ValveBiped.Bip01_")+side+"Finger"+std::to_string(digit));if(f<0)continue;float t=(inverse*r.bones[size_t(f)].rest.getOrigin()).dot(dir);if(t>0){reach+=t;count++;}}
+  if(count<2)continue;reach/=float(count);
+  const size_t index=size_t(r.bones[size_t(hand)].physics);
+  auto& body=r.bodies[index];
+  ConvexFit palm;
+  for(auto v:body.hull){float t=v.dot(dir);if(t>reach)v-=dir*(t-reach);palm.vertices.push_back(v);}
+  convexTopology(palm);if(palm.fallback)continue;
+  body.hull=palm.vertices;
+  auto& json=r.manifest["bodies"][index];
+  json["hull"]=Json::array();for(auto v:palm.vertices)json["hull"].push_back(xyz(v));
+  json["faces"]=palm.faces;json["center"]=xyz(palm.center);json["extent"]=xyz(palm.extent);json["palm"]=true;
+ }
 }
 static void identify(Rig& r){
  r.manifest.erase("key");r.manifest.erase("model");r.manifest.erase("gma");auto encoded=r.manifest.dump();r.key=hash(std::span(reinterpret_cast<const unsigned char*>(encoded.data()),encoded.size())).substr(0,32);r.path="models/mmd/"+r.key.substr(0,16)+"/"+readableName(r.manifest.value("name",std::string("model")),28)+".mdl";r.manifest["key"]=r.key;r.manifest["model"]=r.path;
@@ -296,7 +327,7 @@ static Rig scaledFit(const Rig& base,const Model& m,const Json& options){
   convexTopology(corrected);if(style!="fitted"&&corrected.fallback)throw std::runtime_error("Invalid collision override: style");
   r.bodies[i].style=style;if(style!="fitted")body["style"]=style;r.bodies[i].hull=corrected.vertices;body["hull"]=Json::array();for(auto v:corrected.vertices)body["hull"].push_back(xyz(v));body["faces"]=corrected.faces;body["center"]=xyz(corrected.center);body["extent"]=xyz(corrected.extent);body["topologyRepaired"]=body.value("topologyRepaired",false)||corrected.repaired;if(corrected.fallback){body["topologyFallback"]=true;body["needsReview"]=true;body["confidence"]=0;r.bodies[i].confidence=0;}
  }
- r.manifest["eyesAttachment"]["position"]=xyz(v3(r.manifest["eyesAttachment"]["position"])*factor);r.manifest["mass"]=r.mass;r.manifest["scale"]=r.scale;r.manifest["sourceUnitsPerPmx"]=r.scale;r.manifest["scaleMultiplier"]=r.scale/ScmiSourceUnitsPerPmx;r.manifest["maxInitialPenetration"]=r.manifest.value("maxInitialPenetration",0.f)*factor;applyPhysics(r,fitPhysics(options));configureAnimations(r,options);identify(r);return r;
+ r.manifest["eyesAttachment"]["position"]=xyz(v3(r.manifest["eyesAttachment"]["position"])*factor);r.manifest["mass"]=r.mass;r.manifest["scale"]=r.scale;r.manifest["sourceUnitsPerPmx"]=r.scale;r.manifest["scaleMultiplier"]=r.scale/ScmiSourceUnitsPerPmx;r.manifest["maxInitialPenetration"]=r.manifest.value("maxInitialPenetration",0.f)*factor;applyPhysics(r,fitPhysics(options));configureAnimations(r,options);palmHands(r,options);identify(r);return r;
 }
 Rig fitRig(const Model& m,const Json& options){
  if(auto base=baseFit(m,options,true))return scaledFit(*base,m,options);
@@ -422,7 +453,7 @@ Rig fitRig(const Model& m,const Json& options){
  for(size_t i=0;i<m.materials.size();i++)r.manifest["materials"].push_back({{"slot",i},{"bodygroup",i+1},{"name",m.materials[i].name},{"authoredAlpha",m.materials[i].alpha},{"defaultHidden",m.materials[i].alpha<=0},{"path",materialPath(m.id,i,m.materials[i].name)}});
  r.manifest["nativeBodygroups"]=std::min<size_t>(31,m.materials.size());
  r.manifest["materialGma"]="data/mmd_hotloader/assets/"+m.id+"/materials-v5.gma";
- applyPhysics(r,physics);configureAnimations(r,options);identify(r);return r;
+ applyPhysics(r,physics);configureAnimations(r,options);palmHands(r,options);identify(r);return r;
 }
 std::map<std::string,Bytes> carrierFiles(const Rig& r,const Model* armsModel){
  Writer w;w.alloc(408);int checksum=int(std::stoul(r.key.substr(0,8),nullptr,16));w.i(0,0x54534449);w.i(4,48);w.i(8,checksum);w.fixed(12,64,r.path.substr(7));
@@ -462,11 +493,14 @@ Bytes makeGma(const std::map<std::string,Bytes>& files,const std::string& title)
  std::vector<GmaItem> items;size_t total=0;for(auto& [name,data]:files){items.push_back({name,data.size(),crc(data)});total+=data.size();}
  auto b=gmaHeader(items,title);b.reserve(b.size()+total+4);for(auto& [name,data]:files)b.insert(b.end(),data.begin(),data.end());b.resize(b.size()+4);return b;
 }
-void writeGma(const fs::path& path,const std::map<std::string,GmaEntry>& files,const std::string& title){
+void writeGma(const fs::path& path,const std::map<std::string,GmaEntry>& files,const std::string& title,const std::function<void(uint64_t,uint64_t)>& progress,Commit commit){
  std::vector<unsigned char> buffer(4u<<20);
+ // Every file entry is read twice: for the header's checksums, then into the package.
+ uint64_t total=0,done=0;
+ if(progress)for(auto& [name,entry]:files)if(!entry.file.empty()){std::error_code ec;auto n=fs::file_size(ioPath(entry.file),ec);if(!ec)total+=2*n;}
  auto stream=[&](const fs::path& file,const std::function<void(const unsigned char*,size_t)>& use){
   std::ifstream in(ioPath(file),std::ios::binary);if(!in)throw std::runtime_error("Cannot read "+utf8(file.wstring()));uint64_t size=0;
-  while(in.read(reinterpret_cast<char*>(buffer.data()),std::streamsize(buffer.size()))||in.gcount()>0){auto n=size_t(in.gcount());use(buffer.data(),n);size+=n;}
+  while(in.read(reinterpret_cast<char*>(buffer.data()),std::streamsize(buffer.size()))||in.gcount()>0){auto n=size_t(in.gcount());use(buffer.data(),n);size+=n;if(progress){done+=n;progress(std::min(done,total),total);}}
   if(in.bad())throw std::runtime_error("Cannot read "+utf8(file.wstring()));return size;};
  std::vector<GmaItem> items;
  for(auto& [name,entry]:files){
@@ -482,10 +516,51 @@ void writeGma(const fs::path& path,const std::map<std::string,GmaEntry>& files,c
    if(size!=item.size||~c!=item.crc)throw std::runtime_error("A file changed while its package was written: "+name);
   }
   const char end[4]{};out.write(end,4);
- });
+ },commit);
 }
-Json packageCarrier(const fs::path& cache,const Rig& r,Bytes physics){registerShortName(cache,"rigs",r.key);retainCacheFiles(cache,{fs::path(L"rigs")/wide(r.key)});auto arms=r.manifest.value("role",std::string("ragdoll"))=="arms"?loadAsset(cache,r.manifest.at("asset").get<std::string>()):std::shared_ptr<Model>{};auto files=carrierFiles(r,arms.get());files[r.path.substr(0,r.path.size()-4)+".phy"]=std::move(physics);
- auto bytes=makeGma(files,"Model Hotloader carrier "+r.key);
- auto dir=cache/L"rigs"/wide(r.key);fs::create_directories(dir);auto package=dir/L"carrier.gma";writeAtomic(package,bytes);writeJson(dir/L"rig.json",r.manifest);auto result=r.manifest;result["gma"]="data/mmd_hotloader/rigs/"+r.key+"/carrier.gma";return result;
+Json packageCarrier(const fs::path& cache,const Rig& r,Bytes physics){
+ // Both realms of a hosted game may come with one carrier at once, and the game may have its archive open already: the
+ // second one finds it. The archive is written last, for it says that the carrier is there.
+ static std::mutex one;std::lock_guard lock(one);
+ registerShortName(cache,"rigs",r.key);retainCacheFiles(cache,{fs::path(L"rigs")/wide(r.key)});
+ auto dir=cache/L"rigs"/wide(r.key),package=dir/L"carrier.gma";
+ if(!fs::is_regular_file(package)){
+  auto arms=r.manifest.value("role",std::string("ragdoll"))=="arms"?sharedAsset(cache,r.manifest.at("asset").get<std::string>(),false):std::shared_ptr<Model>{};auto files=carrierFiles(r,arms.get());files[r.path.substr(0,r.path.size()-4)+".phy"]=std::move(physics);
+  auto bytes=makeGma(files,"Model Hotloader carrier "+r.key);
+  fs::create_directories(dir);writeJson(dir/L"rig.json",r.manifest);writeAtomic(package,bytes,Commit::Once);
+ }
+ auto result=r.manifest;result["gma"]="data/mmd_hotloader/rigs/"+r.key+"/carrier.gma";return result;
 }
+namespace {
+struct KnownRigs {
+ static constexpr size_t Kept=4; // about a megabyte each; one that a character uses is found as long as it does
+ std::mutex lock;std::map<std::pair<fs::path,std::string>,std::weak_ptr<const Rig>> all;std::vector<std::shared_ptr<const Rig>> last;
+ std::shared_ptr<const Rig> find(const fs::path& cache,const std::string& key){
+  std::lock_guard held(lock);auto it=all.find({cache,key});auto rig=it==all.end()?nullptr:it->second.lock();if(rig)keep(rig);return rig;
+ }
+ std::shared_ptr<const Rig> add(const fs::path& cache,std::shared_ptr<const Rig> rig){
+  std::lock_guard held(lock);std::erase_if(all,[](const auto& entry){return entry.second.expired();});
+  auto& entry=all[{cache,rig->key}];if(auto there=entry.lock())rig=std::move(there);else entry=rig;
+  keep(rig);return rig;
+ }
+ void keep(const std::shared_ptr<const Rig>& rig){
+  std::erase(last,rig);last.push_back(rig);if(last.size()>Kept)last.erase(last.begin());
+ }
+};
+KnownRigs& knownRigs(){static KnownRigs rigs;return rigs;}
+}
+std::shared_ptr<const Rig> knownCarrierRig(const fs::path& cache,const std::string& key){return knownRigs().find(cache,key);}
+std::shared_ptr<const Rig> carrierRig(const fs::path& cache,const std::string& key){
+ if(auto rig=knownCarrierRig(cache,key))return rig;
+ auto rig=std::make_shared<const Rig>(rigFromManifest(readJson(sharedPath(cache,"rigs/"+key+"/rig.json"))));
+ if(rig->key!=key)throw std::runtime_error("The carrier's file describes another one");
+ return knownRigs().add(cache,std::move(rig));
+}
+void rememberCarrierRig(const fs::path& cache,const Rig& rig){
+ if(!knownCarrierRig(cache,rig.key))knownRigs().add(cache,std::make_shared<const Rig>(rigFromManifest(rig.manifest)));
+ // An antivirus looks at a file when it is opened for the first time, 5 to 14 ms. Here that is not the game's thread.
+ std::ifstream archive(cache/L"rigs"/wide(rig.key)/L"carrier.gma",std::ios::binary);archive.get();
+}
+void keepCarrierRig(const std::shared_ptr<const Rig>& rig){auto& rigs=knownRigs();std::lock_guard held(rigs.lock);rigs.keep(rig);}
+void forgetCarrierRigs(const std::string& asset){auto& rigs=knownRigs();std::lock_guard held(rigs.lock);std::erase_if(rigs.last,[&](const auto& rig){return rig->manifest.value("asset",std::string())==asset;});}
 }

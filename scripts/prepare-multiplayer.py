@@ -9,7 +9,7 @@ def tree(source,target):
  for base,dirs,files in os.walk(source):
   out=target/pathlib.Path(base).relative_to(source);out.mkdir(parents=True,exist_ok=True)
   for name in files:
-   if 'mmdhl' in name.lower() or name.lower()=='lib_coacd.dll' or name.lower().endswith(('.log','.dmp','.mdmp')):continue
+   if 'mmdhl' in name.lower() or name.lower()=='mmdhl_vanilla_coacd.dll' or name.lower().endswith(('.log','.dmp','.mdmp')):continue
    src=pathlib.Path(base)/name;dst=out/name
    if dst.exists():continue
    if src.suffix in ('.cfg','.txt','.vdf','.json','.db','.conf','.ini'):shutil.copy2(src,dst)

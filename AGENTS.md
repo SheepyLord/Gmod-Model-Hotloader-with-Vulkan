@@ -24,14 +24,15 @@ for AI agents, not for players or maintainers. No build, package, test or workfl
 
 ## Components in one breath
 
-- `addon/` — the Workshop addon (Lua, localization, materials, shaders, sample packages),
-  shipped as `addon.gma` (Steam Workshop item 3810025467). The root `addon.gma` is a tracked
-  release artifact.
-- `native/` — C++20: the shared runtime (`mmdhl_runtime_win64.dll` /
-  `libmmdhl_runtime_linux64.so`), the game modules `gmcl_mmdhl_<platform>.dll` /
-  `gmsv_mmdhl_<platform>.dll` (`.dll` on Linux too; `<platform>` is `win64` or `linux64`) and
-  the import worker (`mmdhl_worker.exe` / `mmdhl_worker_linux64`). Shipped as GitHub release
-  packages, independently of the addon.
+- `addon/` holds the Workshop source for item 3810025467. [The release guide](docs/RELEASE.md)
+  describes its private Lua paths. The tracked `addon.gma` excludes recordings. Build the
+  Steam upload under `build/workshop` with `scripts/workshop_audio.py`. Never add those
+  recordings or the Steam upload to Git or a native release.
+- `native/` contains the C++20 client and server modules, shared runtime and import worker.
+  Windows uses `mmdhl_vanilla` and Linux uses `mmdhl`. Keep the RTX Windows paths separate.
+  Use [native_manifest.py](scripts/native_manifest.py) for the exact file names.
+- `active/` holds the Rust bridge to Delirium Physics. [Build it separately](active/README.md)
+  on both platforms and include its GPL-3.0-only license and notice in both variants.
 - `renderer/togl/` + `patches/dxvk*/` — the optional Vulkan renderer packages (DXVK `d3d9.dll`
   on Windows; a ToGL-ABI `libtogl_client.so` over DXVK on Linux).
 - `scripts/` (build, packaging, release, in-game acceptance), `tests/` (CTest C++ tests, offline
@@ -61,6 +62,8 @@ for AI agents, not for players or maintainers. No build, package, test or workfl
   release X" commits; approvals and release records are append-only.
 - **Releases are the maintainer's.** Do not tag, publish (`scripts/publish-native-release.py`),
   approve releases, repackage `addon.gma`, or delete/replace releases unless the user asks.
+  Scan the ZIPs, public GMA, Steam GMA and every unpacked tree with Windows Defender before
+  distribution. Keep the dated evidence with the build. Recheck downloaded release bytes.
 - **Translations:** every user-visible Lua string goes through `L'key'` with an English phrase
   plus context comment in `addon/resource/localization/en/mmdhl.properties` and a translation in
   all six other languages, each preceded by `# en: <English>`. Run
@@ -85,8 +88,8 @@ for AI agents, not for players or maintainers. No build, package, test or workfl
 
 Packaging copies specific paths: `scripts/package.py` ships `README.md`, `LICENSE`,
 `THIRD_PARTY.md`, `CMakeLists.txt`, `dependencies.lock.json`, `install.ps1` and the folders
-`addon`, `native`, `shaders`, `tests`, `docs`, `scripts`, `licenses`, `integrations`;
+`addon`, `active`, `native`, `shaders`, `tests`, `docs`, `scripts`, `licenses`, `integrations`;
 `scripts/package-dropin.py` ships `LICENSE`, `THIRD_PARTY.md`, `licenses/*.txt` and the built
-files; the Workshop gma is built from `git archive HEAD addon`; the offline tests scan `addon/`.
+files; the public GMA is built from `git archive HEAD addon` through `scripts/stage_addon.py`; the offline tests scan `addon/`.
 Agent documentation therefore lives only in `AGENTS.md`, `CLAUDE.md` and `agent_guide/`. Never
 put agent notes under any of the shipped folders above.

@@ -107,6 +107,8 @@ if SERVER then
  function mmdhl.SavePhysicsDefault(p,ent)
   local asset=mmdhl.GetAsset(ent) local o=ent.MMDOptions or {} local rig=mmdhl.GetRig(ent) or {}
   local physics=istable(rig.physicsOverrides) and rig.physicsOverrides or o.physicsOverrides
+  -- The anatomical joint ranges (anatomy.lua, ADR 0299) are a setting's, never a model's default.
+  if mmdhl.anatomy and mmdhl.anatomy.WithoutHardLimits then physics=mmdhl.anatomy.WithoutHardLimits(physics) end
   -- The whole default is replaced; the bone window's pins stay.
   local fit=savedForWrite(asset) for _,k in ipairs(DefaultKeys) do fit[k]=nil end
   fit.bodies=table.Copy(o.collisionOverrides or {}) fit.scale=tonumber(o.collisionOverrideScale) or rig.scale fit.excludedMaterials=table.Copy(o.excludedMaterials or {}) fit.mass=tonumber(o.mass)
@@ -124,6 +126,9 @@ if SERVER then
   file.Delete(path)
   return not file.Exists(path,'DATA')
  end
+ -- The editor shows a ragdoll's own profile: the anatomical joint ranges (ADR 0299) come back at the next build while
+ -- their setting is on.
+ local function withoutHardLimits(t) if mmdhl.anatomy and mmdhl.anatomy.WithoutHardLimits then return mmdhl.anatomy.WithoutHardLimits(t) end return t end
  function mmdhl.PhysicsState(p,ent)
   local o=ent.MMDOptions or {} local rig=mmdhl.GetRig(ent) or {} local asset=mmdhl.GetAsset(ent) local saved=readSaved(asset)
   local fit={} for _,k in ipairs(FitKeys) do if o[k]~=nil then fit[k]=o[k] end end
@@ -135,7 +140,7 @@ if SERVER then
   return {base=ent:GetNW2String('MMDHLRig',''),level=mmdhl.PhysicsLevel(),canEdit=P.Can(p,ent,'apply')==true,canSave=P.Can(p,ent,'save_default')==true,
    hasPrevious=istable(previous) and P.PinsCurrent(previous.boneMap,asset),fitOptions=fit,
    applied={collisionOverrides=o.collisionOverrides or {},collisionOverrideScale=tonumber(o.collisionOverrideScale) or rig.scale,excludedMaterials=o.excludedMaterials or {},mass=tonumber(o.mass) or 70,
-    physicsOverrides=istable(rig.physicsOverrides) and rig.physicsOverrides or o.physicsOverrides or {},physicsEditor=o.physicsEditor},
+    physicsOverrides=withoutHardLimits(istable(rig.physicsOverrides) and rig.physicsOverrides or o.physicsOverrides or {}),physicsEditor=o.physicsEditor},
    savedDefault={exists=P.HasSavedDefault(saved),hasPhysics=saved~=nil and istable(saved.physics),savedAt=editor.savedAt,savedByName=editor.savedByName},
    materialCount=tonumber(rig.materialCount) or 0,modelPreview=IsValid(p) and p.MMDHLPhysicsModel==ent}
  end

@@ -30,7 +30,7 @@ struct SecondaryBroadphase::Impl {
   if(c.sap&&c.leafDbvt)throw std::runtime_error("Conflicting broadphase options");
   if(c.sap&&c.capacity<2)throw std::runtime_error("Invalid SAP capacity");
   if(c.sap)for(int k=0;k<3;k++)if(!std::isfinite(c.minimum[k])||!std::isfinite(c.maximum[k])||c.minimum[k]>=c.maximum[k])throw std::runtime_error("Invalid SAP bounds");
-  if(c.sap)inner=std::make_unique<bt32BitAxisSweep3>(c.minimum,c.maximum,c.capacity,&pairs);
+  if(c.sap)inner=std::make_unique<bt32BitAxisSweep3>(c.minimum,c.maximum,c.capacity,&pairs,!c.raycastTree);
   else if(c.leafDbvt)inner=std::make_unique<LeafDbvt>(&pairs,c.margin);
   else inner=std::make_unique<btDbvtBroadphase>(&pairs);
  }

@@ -1,9 +1,27 @@
-# Model Hotloader 2.3.1
+# Model Hotloader 2.4.0
 
-**Model Hotloader 2.3.1.** Native packages: `Model-Hotloader-2.3.1-<commit>-win64-vulkan.zip` (with the DXVK renderer) and `Model-Hotloader-2.3.1-<commit>-win64-opengl-remix.zip` (without it); for Linux (x86-64 branch), `Model-Hotloader-2.3.1-<commit>-linux64-vulkan.zip` and `Model-Hotloader-2.3.1-<commit>-linux64-opengl.zip`. The changes below need this binary module.
+**Model Hotloader 2.4.0** brings the character, physics and library changes from the RTX edition to the standalone add-on. Update the [Workshop add-on](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) and install one complete [native package](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/tag/2.4.0). This release includes the changes previously described under 2.3.1.
+
+- **Keep both editions installed.** If you also use [RTX Remix for Garry's Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3829070317), choose the Windows `opengl-remix` ZIP. The bundled Hotloader takes over during RTX starts. Start without RTX and the standalone edition returns automatically. Both use the same model library.
+- **Life and Feelings.** Characters breathe, blink, look around and respond to what happens to them. Capture the expression you see in Face Poser and resume live expressions afterward. The Workshop add-on includes 40 voices, breathing, footsteps and body impacts. New ragdolls start lifeless. Right-click a ragdoll to bring it to life or change the default in **Physics & Performance**.
+- **Active ragdolls.** Imported NPCs can stagger, balance, fall and get up. A physics gun can lift or turn a character. The host controls these reactions. The separate Delirium Physics module comes with every native package.
+- **Physics controls.** Adjust joint motion, weight, damping and relaxed hands. Experimental finger contact is optional. Hair and clothing follow server gravity and can float in water. Physics bodies without an assigned bone now start beside the character.
+- **Mesh Separator and posing.** Select a piece of a character, ragdoll, NPC or prop and save it as a static prop. Pose and scale individual character bones. Import large textures at full resolution when you want the detail. Detailed prop collision applies to the next import and shows its progress.
+- **Faster libraries and spawns.** Workshop packs can install several models at a time. The library lists models before all checks finish, remembers each tab's place and transfers choices to updated models. Characters load on demand. The game does less work when loading textures and updating poses.
+- **Saves and repairs.** Older saves and duplicates retain their carriers. The library repairs interrupted installs and missing or resized files. It keeps your settings if a Workshop pack replaces a model you imported. Animation jumps, hidden helpers, overlapping layers and invalid collision shapes have fixes. Published NPCs stay available across map changes.
+- **Private paths and file checks.** Reload paths move out of the game's data folder. Importers limit model dependencies to the permitted folders. A damaged source list is kept for recovery. Installation checks distinguish the standalone files from the RTX files and report a changed game build in diagnostics. Genuine loading and compatibility failures still raise warnings.
+
+The standalone edition works with the game's normal renderer. RTX material effects, including the path-traced bullet-hole masks, require RTX Remix.
+
+## Model Hotloader 2.3.1
+
+**Model Hotloader 2.3.1.** Native packages: `Model-Hotloader-2.3.1-<commit>-win64-vulkan.zip` (with the DXVK renderer) and `Model-Hotloader-2.3.1-<commit>-win64-opengl-remix.zip` (without it); for Linux (x86-64 branch), `Model-Hotloader-2.3.1-<commit>-linux64-vulkan.zip` and `Model-Hotloader-2.3.1-<commit>-linux64-opengl.zip`. The changes below that need this binary module say so.
 
 - **Jumps in an animation no longer tangle hair and clothing.** When a dance moves the character to another spot in one frame (the scene cuts of Project Diva and other PV motions), loops or restarts, an animation addon can now say so, and hair, skirts and other swinging parts jump with the body and keep their shape instead of being dragged across the gap. MMD VMD NPC does this for its motions; other addons call `mmdhl.MarkTeleport(ent)` or run the hook `MMDVMDNPCPoseCut`. Jumps of more than 128 units between two frames were already caught; smaller ones were simulated. Needs the new binary module. [API](docs/API.md#instances).
-- **Keep full texture resolution when importing.** Imports still scale textures larger than 4096 pixels down to 4096 by default. The new option **Keep full texture resolution (no 4096 limit)** keeps them at full size, up to 16384: for characters under **Q → External Models → Character Models → Import options** and in **Utilities → Character Models** (the next import and **Reload original file**), for static props under the Static Props tab's **Import options** and in **Utilities → Static Props** (the next import and **Reimport**). A texture twice as wide takes four times the memory and disk space, and the model loads more slowly; a model whose Source materials pass 4 GiB cannot be shared with a server. Models and props imported earlier keep their textures, and one whose textures all fit in 4096 imports exactly as before with or without the option. A prop kept at full size may take up to 2 GB and loads only with binary module 2.3.1 or later; servers keep their limits and accept such props from players once the administrator raises `mmdhl_prop_max_texture_dimension` (now up to 16384) and, for large props, `mmdhl_prop_max_package_mb` (up to 2048) and `mmdhl_prop_max_expanded_mb` (up to 4096). Workshop packages take texture files up to 1 GB and props up to 2 GB.
+- **Keep full texture resolution when importing.** Imports still scale textures larger than 4096 pixels down to 4096 by default. The new option **Keep full texture resolution (no 4096 limit)** keeps them at full size, up to 16384: for characters under **Q → External Models → Character Models → Import options** and in **Utilities → Character Models** (the next import and **Reload original file**), for static props under the Static Props tab's **Import options** and in **Utilities → Static Props** (the next import and **Reimport**). A texture twice as wide takes four times the memory and disk space, and the model loads more slowly; a model whose Source materials pass 4 GiB cannot be shared with a server. Models and props imported earlier keep their textures, and one whose textures all fit in 4096 imports exactly as before with or without the option. A prop kept at full size may take up to 2 GB and loads only with binary module 2.3.1 or later; servers keep their limits and accept such props from players once the administrator raises `mmdhl_prop_max_texture_dimension` (now up to 16384) and, for large props, `mmdhl_prop_max_package_mb` (up to 2048) and `mmdhl_prop_max_expanded_mb` (up to 4096). Workshop packages take texture files up to 1 GB and props up to 2 GB. Both options need binary module 2.3.1.
+- **Hair and clothing follow `sv_gravity`.** Character model physics (hair, clothing, accessories) used a fixed gravity whatever the server's `sv_gravity` was; now they fall with it, as Source ragdolls do: at `sv_gravity` 0 they float, at twice the value they fall twice as fast. **Physics & Performance → Earth's gravity (9.81 m/s²) is** chooses which `sv_gravity` counts as Earth's gravity: 600 (the default, Garry's Mod and Half-Life 2), 800 (Half-Life and Counter-Strike) or 515 (real scale, 1 unit = 1.905 cm). **Use a fixed gravity instead of sv_gravity** sets a gravity in m/s² instead, and the **Gravity multiplier** still scales either. At the default `sv_gravity` 600 nothing changes. With an older binary module the gravity stays between 0 and 4 times Earth's; binary module 2.3.1 follows `sv_gravity` up to 16 times and below zero. Hair that had come to rest now takes a new gravity at once (it kept the old one until something moved it).
+- **Hair and clothing float in water.** The new option **Hair and clothing float in water** (off by default) lets hair, clothing and accessories under the water surface float and move more slowly; **Buoyancy** (1.2) sets how strongly they float, 1 making them weightless, and **Water resistance** (2) how much the water slows them. They float as strongly as gravity pulls them, so this follows the gravity settings. VRM spring bones float too; the lightweight jiggle mode and PMX soft bodies do not. Needs binary module 2.3.1.
+- **Every physics setting in Utilities, server settings in the spawn menu.** **Q → Utilities → Character Models** now holds every **Physics & Performance** setting. The server's settings, which were console-only, are under **Q → Utilities → Admin → External Models** and at the end of **Physics & Performance**: who may change ragdoll physics, the seconds between physics builds, the builds per 10 minutes, and the largest static props players may share (texture size, file size, size in memory, materials). Single player, the host of a listen server and superadmins can change them; other players see them greyed out. Servers can decide otherwise with the hook `MMDHLCanChangeServerSettings(player, name, value)`. The prop limits are now replicated so every player sees them.
 
 ## Model Hotloader 2.3.0
 
@@ -90,54 +108,7 @@ Version 0.7.1 specializes Bullet's DBVT broadphase traversal without changing ov
 
 ## Install and use
 
-Subscribe to the current Workshop addon, then install the matching GitHub native
-package below. **2.1.0-native.1** introduces automatic installation verification:
-missing, damaged, mixed or obsolete binaries appear in External Models, with
-repair instructions. Working features remain available when an optional component
-fails. See [installation checks and release workflow](docs/INSTALLATION_VALIDATION.md).
-For a local development checkout without Workshop, add `-InstallAddon`.
-
-**Native package from GitHub Actions.** Actions → Build drop-in package → **Run
-workflow** (on any branch) builds and tests the native modules and uploads
-`Model-Hotloader-<release>-<commit>-win64-vulkan` (with the DXVK renderer) and
-`Model-Hotloader-<release>-<commit>-win64-opengl-remix` (without it) under the
-run's Artifacts. Each holds one `GarrysMod` folder with only the native files
-(`garrysmod/lua/bin`, `garrysmod/shaders/fxc`, `bin/win64`); the Lua addon
-comes only from Workshop.
-To release it: set a new `MMDHL_RELEASE` in `CMakeLists.txt`, run the workflow,
-publish the artifact as a GitHub release, then run
-`./scripts/update-native-policy.ps1 -RunUrl <run link> -ReleaseUrl <release link> -AltReleaseUrl <mirror link>`
-(PowerShell 7; downloads the artifact with a logged-in `gh`, `GITHUB_TOKEN`, or
-`-Artifact <downloaded zip>`). It writes the build's record to
-`addon/lua/mmdhl/native_policy.lua` as the approved, recommended release. Players who cannot reach GitHub
-see the mirror link and an **Alternative download** button in the installation
-banner. Then publish the Workshop update.
-
-Close GMod and run:
-
-```powershell
-./scripts/install.ps1 -GameRoot 'H:\SteamLibrary\steamapps\common\GarrysMod'
-```
-
-Native DLL changes require a full restart. Open **Q → MMD**, click **Import PMX / PMD**, and select a model. Its textured preview appears beside the library: drag to rotate, scroll to zoom, right-drag to pan, or choose **Face**. Set the size multiplier, frozen option and secondary collision mode, aim at nearby ground, then click **Place at aim point**. The menu shows loading/error messages and closes after successful placement. `mmdhl_open` opens the same library in a separate window.
-
-- Search by name or source path; rename and favorite entries. Ctrl/Shift selects several models.
-- **Delete from library** permanently removes the imported asset, matching ragdolls, generated carriers, fits, settings, and textures unused by other models. There is no Deleted tab. Original PMX/PMD files are kept. If Windows holds a mounted archive open, the result reports deferred files and cleanup finishes on the next game start.
-- **In this map** lists spawned ragdolls, with editing, freezing and removal controls. Removing a ragdoll keeps its library entry. The detailed editor includes expressions and collision-fit controls.
-
-See the [library and placement checks](docs/LIBRARY_VALIDATION.md) for the 1440p/4K regression results.
-
-- Physics Gun operates on the native collision bodies, with per-limb freezing. Welds, ropes, collisions and damage impulses use Source physics. Gravity Gun behavior follows stock flesh ragdolls: normal pickup is rejected; the Super Gravity Gun can pick up and launch them.
-- Face Poser exposes up to 96 stable controllers. Labels use recognized English names or the original authored name when a translation is uncertain. Its **MMD overflow** section adds the remaining morphs, with complete-face copy, reset, paste and saved presets. Original names appear in tooltips.
-- Finger Poser, Eye Poser, Color, Material, submaterials, undo, cleanup, Remover and Duplicator use the native carrier with attached MMD state. Native `Eye_L`/`Eye_R` bones also support Enhanced Entity Expression Response, including zero eye-position scales.
-- **C → Bodygroups** uses **Hide <material>** for ordinary parts and **Show <material>** for authored alpha-zero parts. State 0 preserves the authored appearance; state 1 hides an ordinary part or reveals an alpha-zero part. Physics is unchanged. Material slots include the complete PMX inventory. [The AME integration](integrations/README.md) adds all slots, readable shader parameters, textures, UV geometry and the visible MMD preview to Advanced Material Editor.
-- The editor's collision inspector shows body hulls, joint frames, limits and fit confidence. Inspect the actual engine collision in cyan, exclude unsuitable material regions, or adjust a body in yellow, then **Save fit and spawn corrected copy**. Corrections apply to later imports of that asset; the original remains available for comparison.
-
-Duplicates reference local cached assets; they do not distribute models or textures. Source handles the primary limbs; hair, clothing and accessories settle in an independent nanoem world. **Everything except living players / NPCs** is the default: map geometry, props, vehicles and other ragdolls affect the secondary simulation. Living players, NPCs and NextBots are excluded. **Model only** keeps authored internal collisions; **Model + map / static geometry** omits moving objects. These contacts affect only MMD secondary physics and never push Source objects; the character's own carrier is excluded. Freezing a limb does not freeze secondary motion.
-
-Aim at an MMD ragdoll and run `mmdhl_reset_physics`, or use **Reset MMD physics** in its context menu / **In this map**. `mmdhl_reset_physics all` resets every MMD character. To assign a key, enter `bind "F6" "mmdhl_reset_physics"` in the console. No existing keybinding is overwritten by installation. Reset rebuilds only secondary simulation at the current pose, retaining native limb poses/freezing, scale, morphs, materials and collision mode.
-
-Large files, textures and high model counts produce warnings and import at full detail. The 256 MB read cap, 4 GB worker memory ceiling and automatic five-minute cancellation have been removed. Cancel remains available. Malformed data, invalid references and actual file-format limitations still receive specific errors or warnings.
+The [installation guide](README.md#install-and-use) lists all four downloads and explains how the two editions switch. See [the release procedure](docs/RELEASE.md) for builds, scans and publishing.
 
 ## Implementation
 
@@ -149,37 +120,10 @@ Rendering uses `VertexLitGeneric`, native model lighting, texture alpha, materia
 
 ## Limits
 
-This targets Windows x64 GMod and the validated RTX configuration. Private VPhysics/render interfaces validate Workshop-delivered ABI profiles. A new game DLL hash is accepted when its checked code/data and interface contracts still match; other changes require ABI review and an updated Workshop profile or native release. The **2.1 actors preview** adds Citizen/Combine NPCs, player models, hands, adaptive physics, and approved asset sharing. See [implementation and validation status](docs/ACTORS_IMPLEMENTATION.md) before installing: the dedicated-server tests used two real clients on one Windows host over LAN; other network topologies and broad camera/weapon-addon compatibility are not validated. VMD playback remains the responsibility of animation addons.
+Use a 64-bit Windows game or the Linux x86-64 branch. The installation page records a new engine build in diagnostics. Each native call still checks the interfaces it needs.
 
-MME effects are not executed. Generated materials use alpha testing and alpha-to-coverage (when MSAA is enabled), and Source shading is not pixel-identical to MMD; uncommon sphere/toon/edge material effects are not reproduced. Unusual rigs can need collision corrections. The full internal bone inventory is available through metadata, but only carrier bones are exposed through native Source bone functions. PMX soft-body coverage is documented separately from the supplied characters' rigid-body clothing rigs.
-
-Native rendering temporarily requires `mat_queue_mode 0`; the previous value is restored when the last model/preview is closed or removed and at normal shutdown. The owned test launcher also backs up and restores configuration files. There is no addon character-count cap. Physics performance was accepted by the user for this rollout; the historical measurements remain in the actors report and are not universal frame-rate guarantees.
+The renderer uses Source materials. MME effects and some custom toon and edge effects can differ from MMD. Animation add-ons handle VMD playback. The normal game renderer and DXVK support the character system. RTX masks and wet materials need Remix.
 
 ## Build and verify
 
-Requirements: Python 3, VS 2022 C++ Build Tools, Windows SDK/CMake, and the supported GMod installation. Dependencies are pinned.
-
-```powershell
-./scripts/build.ps1
-./scripts/game-start.ps1 -Visible
-python scripts/prepare-acceptance.py
-python scripts/test-carrier.py
-python scripts/test-native-anatomy.py
-python scripts/test-native-tools.py Xin
-python scripts/test-library-ui.py
-python scripts/test-native-extras.py
-python scripts/test-compatibility.py imports
-python scripts/test-compatibility.py materials
-python scripts/test-compatibility.py eyes
-python scripts/test-compatibility.py morphs
-python scripts/test-secondary-scenes.py
-python scripts/test-import-feedback.py
-python scripts/test-native-stability.py Xin
-python scripts/test-native-stability.py stress
-python scripts/test-native-stability.py cycles
-./scripts/game-stop.ps1
-```
-
-The visible launcher defaults to 2560×1440 with enabled folder and Workshop addons. `-Isolated` is diagnostic only. See the debugging guide for map changes, captures, independent nanoem replay, and owned-process crash dumps.
-
-Project code is MIT except the MPL-2.0 synchronization/reference files identified in [THIRD_PARTY.md](THIRD_PARTY.md). Release packages include their source and applicable dependency notices. No user models, corpus textures, MMD executable or engine DLLs are distributed.
+See the [build instructions](README.md#build-and-verify), [release checks](docs/RELEASE.md) and [third-party components](THIRD_PARTY.md).

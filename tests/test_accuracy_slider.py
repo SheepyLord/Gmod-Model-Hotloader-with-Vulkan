@@ -22,7 +22,7 @@ p={SetMinMax=function(self,a,b)self.min=a self.max=b end,
 attach(lua)
 lua.execute('L=mmdhl.L')
 source = (root/'addon/lua/mmdhl/physics_settings.lua').read_text(encoding='utf8')
-lua.execute(source[source.index('local accuracySteps='):source.index('function mmdhl.BuildPhysicsSettings')])
+lua.execute(source[source.index('local accuracySteps='):source.index('function mmdhl.SettingsTab')])
 lua.execute('''
 mmdhl.BindAccuracySlider(p)
 assert(p.min==-1 and p.max==7 and p.default==4 and p.position==4)

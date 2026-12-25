@@ -45,7 +45,7 @@ def replace(path,data):
 try:
     stop();install()
     altered=bytearray(original);nt=struct.unpack_from('<I',altered,0x3c)[0];altered[nt+8]^=1;replace(engine,altered)
-    replace(game/'garrysmod/lua/bin/lib_coacd.dll',b'damaged optional fixture')
+    replace(game/'garrysmod/lua/bin/mmdhl_vanilla_coacd.dll',b'damaged optional fixture')
     start();s=settled();assert s['features']['core'] and s['features']['imports'] and not s['features']['detailedCollision'],s
     # The damaged file itself is only a warning; the worker self-test still loads it (in
     # the worker), and that failure is the problem that turns detailed collision off.
@@ -69,7 +69,7 @@ try:
     assert result['state']=='complete' and result['info']['collision_method']!='coacd',result
     report['simpleHullFallback']=result['info']['collision_method']
     stop();replace(engine,original);install()
-    (game/'garrysmod/lua/bin/gmsv_mmdhl_win64.dll').unlink()
+    (game/'garrysmod/lua/bin/gmsv_mmdhl_vanilla_win64.dll').unlink()
     start();s=settled();server=state('server');assert s['features']['core'] and not server['features']['core']
     # Nothing to load: the missing module's warning became the server's problem.
     assert any(x['code']=='missing' and not x.get('warning') for x in server['issues']),server
@@ -80,7 +80,7 @@ try:
         time.sleep(.1)
     assert remote and not remote['features']['core'],remote
     report['missingServer']={'client':s['features'],'server':server,'received':remote}
-    stop();install();(game/'garrysmod/lua/bin/gmcl_mmdhl_win64.dll').unlink()
+    stop();install();(game/'garrysmod/lua/bin/gmcl_mmdhl_vanilla_win64.dll').unlink()
     start();s=state('client');assert not s['features']['core'] and any(x['code']=='missing' and not x.get('warning') for x in s['issues'])
     assert call('client',"RunConsoleCommand('mmdhl_open') return mmdhl.native==nil")
     report['missingClient']=s
@@ -88,7 +88,7 @@ try:
     # A client module the policy does not know (a test build, a newer release): bytes after
     # its last section change its hash, not what Windows loads. It loads with one warning,
     # everything stays on, and the banner shows the module's own label and build.
-    module=game/'garrysmod/lua/bin/gmcl_mmdhl_win64.dll'
+    module=game/'garrysmod/lua/bin/gmcl_mmdhl_vanilla_win64.dll'
     replace(module,module.read_bytes()+b'\0'*512+b'unrecognized build fixture')
     start();s=settled()
     assert all(s['features'][key] for key in ('core','imports','detailedCollision')) and not problems(s),s
@@ -105,7 +105,7 @@ try:
     build=json.loads((ROOT/'build/bin/Release/native-release.json').read_text(encoding='utf8'))['build']
     assert re.fullmatch(r'[0-9a-f]{12}-\d{8}T\d{6}Z',build),build
     other=('0'*12 if build[:12]!='0'*12 else '1'*12)+build[12:]
-    runtime=game/'bin/win64/mmdhl_runtime_win64.dll';data=runtime.read_bytes()
+    runtime=(game if (game/'gmod_win64.exe').is_file() else game/'bin/win64')/'mmdhl_vanilla_runtime_win64.dll';data=runtime.read_bytes()
     assert build.encode() in data,'no build ID in the runtime'
     replace(runtime,data.replace(build.encode(),other.encode()))
     log=game/'garrysmod/console.log';logged=log.stat().st_size if log.exists() else 0
@@ -120,7 +120,7 @@ try:
     assert '[Model Hotloader / client] '+message in console,console[-4000:]
     report['runtimeFromAnotherBuild']={'client':s,'server':server}
     stop();install()
-    path=game/'garrysmod/addons/mmd_hotloader/lua/mmdhl/compatibility_policy.lua';policy=lua_policy(path)
+    path=game/'garrysmod/addons/mmd_hotloader_vanilla/lua/mmdhl_vanilla/mmdhl/compatibility_policy.lua';policy=lua_policy(path)
     for p in policy['libraries']:
         if p['name']=='engine.dll':p['evidence']['sections'][0]['sha256']='0'*64
     # A game build no profile describes is unverified: it keeps rendering, with one

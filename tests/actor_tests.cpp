@@ -2,8 +2,11 @@
 #include "rig_geometry.hpp"
 #include "sharing.hpp"
 #include "scene_share.hpp"
+#include "scene_shape_cache.hpp"
 #include <algorithm>
 #include <iostream>
+#include <random>
+#include <unordered_map>
 #include "test_platform.hpp"
 #include <set>
 using namespace mmd;
@@ -14,7 +17,117 @@ std::pair<btVector3,btQuaternion> decode(const Bytes& b,size_t bone,size_t strea
  for(int k=0;k<6;k++){size_t ptr=stream+4+(k/3)*6;size_t values=ptr+read<int16_t>(b,ptr+(k%3)*2);float scale=read<float>(b,bone+(k<3?84:72)+(k%3)*4);float value=read<int16_t>(b,values+2)*scale;if(k<3)angles[k]=value;else p[k-3]=value;}
  if(!delta){p+=vectorAt(b,bone+32);angles+=vectorAt(b,bone+60);}btMatrix3x3 m;m.setEulerZYX(angles.x(),angles.y(),angles.z());btQuaternion q;m.getRotation(q);return {p,q};
 }
+// Remote collision shapes (R19, review MH-05): kept while frames name them, within a budget.
+// A sphere of radius r is the smallest shape the wire format carries (48 bytes).
+static void remoteShapeBudget(){
+ auto sphere=[](float radius){Bytes b(48,0);uint32_t magic=0x43534d4d,version=1;int kind=SceneGeometry::Sphere;std::memcpy(b.data(),&magic,4);std::memcpy(b.data()+4,&version,4);std::memcpy(b.data()+8,&kind,4);std::memcpy(b.data()+12,&radius,4);return b;};
+ auto frame=[](const std::vector<std::string>& keys,uint64_t sequence){Json objects=Json::array();uint64_t id=1;
+  for(auto& key:keys)objects.push_back({{"id",id++},{"owner",0},{"shape",key},{"static",false},{"actor",0},{"position",{0,0,0}},{"rotation",{0,0,0,1}},{"velocity",{0,0,0}},{"angular",{0,0,0}}});
+  return Json{{"sequence",sequence},{"timestamp",double(sequence)},{"objects",objects}};};
+ double time=1000;SceneShare share;share.clock=[&]{return time;};World client;
+ std::vector<std::string> keys;for(int i=0;i<4;i++){auto b=sphere(1.f+i);keys.push_back(hash(b));share.accept(keys.back(),b);}
+ if(share.imported.size()!=4||share.importedBytes!=4*48)throw std::runtime_error("Remote shapes were not kept: "+std::to_string(share.imported.size()));
+ // Shapes a frame names stay; the others go once no frame named them for IdleSeconds, and the
+ // client is told to forget them (and to ask again for a shape a frame names but that is gone).
+ if(!share.publish(client,frame({keys[0],keys[1]},1)).empty()||readScene(&client)->objects.size()!=2)throw std::runtime_error("A remote frame lost its shapes");
+ time+=SceneShare::IdleSeconds-1;share.publish(client,frame({keys[0],keys[1]},2));
+ time+=2;auto forget=share.publish(client,frame({keys[0]},3));std::sort(forget.begin(),forget.end());
+ auto idle=std::vector<std::string>{keys[2],keys[3]};std::sort(idle.begin(),idle.end());
+ if(forget!=idle||share.imported.size()!=2||!share.imported.contains(keys[0])||!share.imported.contains(keys[1])||share.importedBytes!=2*48)throw std::runtime_error("Idle remote shapes were kept, or used ones dropped");
+ time+=SceneShare::IdleSeconds+1;forget=share.publish(client,frame({keys[0],keys[2]},4));std::sort(forget.begin(),forget.end());
+ auto told=std::vector<std::string>{keys[1],keys[2]};std::sort(told.begin(),told.end());
+ if(forget!=told||share.imported.size()!=1||readScene(&client)->objects.size()!=1)throw std::runtime_error("The client was not told which shapes to ask for again");
+ // Past the count limit the shape unused the longest goes first.
+ SceneShare full;full.clock=[&]{return time;};std::string first;
+ for(size_t i=0;i<SceneShare::ImportLimit+1;i++){auto b=sphere(1.f+float(i));auto key=hash(b);if(!i)first=key;full.accept(key,b);time+=.001;}
+ if(full.imported.size()!=SceneShare::ImportLimit||full.imported.contains(first))throw std::runtime_error("The remote shape limit was not kept");
+ full.clear();if(!full.imported.empty()||full.importedBytes)throw std::runtime_error("Clearing kept remote shapes");
+ // A mesh with no triangle and a set of no hulls hold nothing to collide with; their inverted bounds passed any
+ // culling and Bullet's tree over zero triangles wrote through null (review finding 25): refused, like a shape
+ // with a coordinate far past any map. A frame's speeds are capped (they only widen the culling box).
+ SceneShare guarded;guarded.clock=[&]{return time;};
+ auto header=[](int kind,int vertices,int hulls){Bytes b(48,0);uint32_t magic=0x43534d4d,version=1;std::memcpy(b.data(),&magic,4);std::memcpy(b.data()+4,&version,4);std::memcpy(b.data()+8,&kind,4);std::memcpy(b.data()+16,&vertices,4);std::memcpy(b.data()+20,&hulls,4);return b;};
+ auto refused=[&](const Bytes& b){try{guarded.accept(hash(b),b);}catch(const std::exception&){return true;}return false;};
+ if(!refused(header(SceneGeometry::Triangles,0,0))||!refused(header(SceneGeometry::Convexes,0,0)))throw std::runtime_error("An empty remote collision shape was accepted");
+ auto triangle=[&](float reach){auto b=header(SceneGeometry::Triangles,3,0);for(float v:{0.f,0.f,0.f,reach,0.f,0.f,0.f,1.f,0.f}){auto at=b.size();b.resize(at+4);std::memcpy(b.data()+at,&v,4);}return b;};
+ if(refused(triangle(1))||!refused(triangle(1e7f)))throw std::runtime_error("Remote triangle coordinates are not checked against the map's scale");
+ auto shape=triangle(1);auto key=hash(shape);auto fast=frame({key},20);fast["objects"][0]["velocity"]={1e30,0,0};fast["objects"][0]["angular"]={0,-1e30,0};
+ guarded.publish(client,fast);auto scene=readScene(&client);auto& published=scene->objects.at(0);
+ if(published.velocity.length()>1.0001e5f||published.angular.length()>1.0001e5f||published.velocity.x()<9.999e4f)throw std::runtime_error("Remote collision speeds are not capped");
+}
+// Match the old per-object map over a stable scene, a reordered one, temporary
+// exclusions, disappearing objects, replacement geometry and duplicate entries.
+static void sceneShapeLifetime(){
+ SceneFrameReservation room;
+ for(int i=0;i<32;i++)room.record(3,room.initial(9285,false));
+ if(room.initial(9285,false)!=16||room.initial(9285,true)!=1024||room.initial(9,false)!=9)
+  throw std::runtime_error("Scene reservation ignored the number of nearby objects");
+ room.record(9285,11664);
+ if(room.initial(9285,true)!=9285)throw std::runtime_error("A full scene still grows on every tick");
+ room.record(100,9285);
+ for(int i=0;i<20;i++)room.record(3,room.initial(9285,false));
+ if(room.initial(9285,false)<100)throw std::runtime_error("Scene reservation shrank between bursts");
+ SceneShapeCache cache;
+ struct Expected { uint64_t id; std::weak_ptr<SceneGeometry> shape; unsigned seen; };
+ std::unordered_map<void*,Expected> expected;
+ std::vector<unsigned> objects(4096);
+ std::vector<void*> order;
+ for(auto& object:objects)order.push_back(&object);
+ std::mt19937 random(27128702);
+ uint64_t serial=0;
+ for(unsigned step=1;step<=96;step++){
+  if(step==62){cache.clear();expected.clear();}
+  if(step>4)std::shuffle(order.begin(),order.end(),random);
+  const auto count=step<=4?order.size():step%21==0?0:random()%order.size();
+  cache.begin(count);
+  for(size_t i=0;i<count;i++){
+   auto object=order[i>0&&step>4&&i%19==0?i-1:i];
+   auto shape=cache.find(object);
+   auto it=expected.find(object);
+   if(bool(shape)!=(it!=expected.end()))throw std::runtime_error("Scene shape presence changed");
+   if(shape){
+    if(shape->id!=it->second.id||shape->geometry!=it->second.shape.lock()||shape->radius!=float(shape->id)||shape->collide!=object)
+     throw std::runtime_error("Scene shape identity changed");
+    it->second.seen=step;
+   }
+   if(step>4&&random()%9==0)continue; // a temporarily hidden body
+   if(shape&&step>4&&random()%11==0){
+    auto old=it->second.shape;
+    cache.erase(object);
+    if(!old.expired())throw std::runtime_error("Replaced geometry retained");
+    expected.erase(it);shape=nullptr;
+    if(random()%3==0)continue; // a shape the engine can no longer read
+   }
+   if(!shape){
+    ++serial;
+    shape=cache.insert(object,{serial,object,float(serial),std::make_shared<SceneGeometry>()});
+    expected.emplace(object,Expected{serial,shape->geometry,step});
+   }
+  }
+  cache.finish();
+  for(auto it=expected.begin();it!=expected.end();){
+   if(it->second.seen==step){
+    if(it->second.shape.expired())throw std::runtime_error("A live shape was dropped");
+    ++it;
+   }else{
+    if(!it->second.shape.expired())throw std::runtime_error("An absent shape stayed live");
+    it=expected.erase(it);
+   }
+  }
+  if(cache.size()!=expected.size())throw std::runtime_error("Wrong scene shape count");
+ }
+ // A published frame owns its geometry until its last reader is done.
+ cache.clear();cache.begin(1);
+ auto kept=cache.insert(&objects[0],{1,&objects[0],1,std::make_shared<SceneGeometry>()})->geometry;
+ std::weak_ptr<SceneGeometry> watch=kept;
+ cache.finish();cache.clear();
+ if(watch.expired())throw std::runtime_error("A published shape was dropped");
+ kept.reset();
+ if(!watch.expired())throw std::runtime_error("Scene clear retained a shape");
+}
 int main(int argc,char** argv){try{
+ sceneShapeLifetime();
+ remoteShapeBudget();
  // Automatic c_arms exclude upper-arm sleeves near the view camera while
  // retaining forearms/hands. Explicit material choices still override it.
  {

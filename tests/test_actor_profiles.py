@@ -11,6 +11,7 @@ code=(root/'addon/lua/mmdhl/actors.lua').read_text(encoding='utf8')
 lua=LuaRuntime()
 lua.execute('''
 mmdhl={}
+hook={Add=function() end}
 isstring=function(v) return type(v)=='string' end
 table.Copy=function(t) local out={} for k,v in pairs(t)do out[k]=type(v)=='table' and table.Copy(v) or v end return out end
 -- A file's "bytes" name the copy that was read: path|GAME (with addons) or path|MOD.

@@ -4,8 +4,20 @@
 #include "secondary_mt.hpp"
 #include "ordered_dispatcher.hpp"
 #include "compute_solver.hpp"
+#include <BulletSoftBody/btSoftBodyRigidBodyCollisionConfiguration.h>
+namespace mmd {
+// Bullet keeps room for 4096 pairs of bodies near each other in every world, about 5 MB, and writes to all of it when the
+// world is made. The hair and clothing of half the characters have fewer than 800 such pairs, of a few more than 4096. What a
+// small pool does not hold comes from the heap (btCollisionDispatcher), so a character takes what it needs.
+struct SecondaryCollisionConfiguration final:btSoftBodyRigidBodyCollisionConfiguration {
+ static btDefaultCollisionConstructionInfo sizes(){btDefaultCollisionConstructionInfo info;info.m_defaultMaxPersistentManifoldPoolSize=info.m_defaultMaxCollisionAlgorithmPoolSize=256;return info;}
+ SecondaryCollisionConfiguration():btSoftBodyRigidBodyCollisionConfiguration(sizes()){}
+};
+}
 #define btDbvtBroadphase mmd::SecondaryBroadphase
+#define btSoftBodyRigidBodyCollisionConfiguration mmd::SecondaryCollisionConfiguration
 #include "../vendor/nanoem/nanoem/ext/physics_bullet.cc"
+#undef btSoftBodyRigidBodyCollisionConfiguration
 #undef btDbvtBroadphase
 namespace mmd {
  namespace {std::atomic<bool> midphaseGateEnabled{true};}

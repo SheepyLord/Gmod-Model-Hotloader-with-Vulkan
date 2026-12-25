@@ -29,7 +29,8 @@ ASSET=string.rep('a',64)
 DELETED={} native={DeleteAssets=function(ids) for _,id in ipairs(ids) do DELETED[#DELETED+1]=id end return {pendingFiles=0} end}
 mmdhl.native=native
 mmdhl.library.entries[ASSET]={id=ASSET}
-mmdhl.library.Refresh=function() end
+mmdhl.ForgetAssetRigs=function(id) assert(id==ASSET) end
+mmdhl.library.Relist=function() end
 -- Two characters of the model: a server ragdoll, removed when the server acts on
 -- the request, and a client-only corpse left by a dead actor.
 SENT={} local entities={}
@@ -55,7 +56,7 @@ mmdhl.ForgetPlayerCopy=function(e) e.forgotten=true e.asset=nil end
 attach(lua)
 lua.execute((root / 'addon/lua/mmdhl/client_ragdolls.lua').read_text(encoding='utf-8'))
 library = (root / 'addon/lua/mmdhl/library.lua').read_text(encoding='utf-8')
-lua.execute('local native,L,library=mmdhl.native,mmdhl.L,mmdhl.library local function validId(id) return isstring(id) and #id==64 and not id:find("[^a-f0-9]") end '
+lua.execute('local native,L,library=mmdhl.native,mmdhl.L,mmdhl.library local function current() return library.entries end local function validId(id) return isstring(id) and #id==64 and not id:find("[^a-f0-9]") end '
             + definition(lua, library, 'function library.Delete('))
 lua.execute(r'''
 local result

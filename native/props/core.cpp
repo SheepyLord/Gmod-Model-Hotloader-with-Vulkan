@@ -60,7 +60,14 @@ Bytes readFile(const fs::path& p,uint64_t maximum) {
     // Status and cached assets are replaced atomically while readers may be open.
     // std::ifstream does not grant FILE_SHARE_DELETE on Windows and can make a
     // progress heartbeat fail with a sharing violation during concurrent polling.
-    HANDLE f=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    // While one is replaced it cannot be opened for a moment: a few short tries, as mmd::readFile.
+    HANDLE f=INVALID_HANDLE_VALUE;
+    for(DWORD pause=1;;pause*=2){
+        f=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        const auto error=f==INVALID_HANDLE_VALUE?GetLastError():0;
+        if(pause>128||(error!=ERROR_SHARING_VIOLATION&&error!=ERROR_LOCK_VIOLATION&&error!=ERROR_ACCESS_DENIED))break;
+        Sleep(pause);
+    }
     if(f==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot open file: "+utf8(p.filename().wstring()));
     try {
         LARGE_INTEGER size{};if(!GetFileSizeEx(f,&size)||size.QuadPart<0||uint64_t(size.QuadPart)>maximum)throw std::runtime_error("File exceeds the configured byte limit");
@@ -123,7 +130,7 @@ static std::optional<std::set<std::string>> textureRefs(const fs::path& path){
     }
     return refs;
 }
-Json deleteBundles(const fs::path& root,const std::vector<std::string>& ids){
+Json deleteBundles(const fs::path& root,const std::vector<std::string>& ids,const fs::path& registryPath){
     // Only content-addressed files inside root are candidates. Textures are removed
     // only when no remaining bundle refers to them; one damaged bundle keeps all
     // of them (its references are unknown) but blocks no deletion.
@@ -141,8 +148,10 @@ Json deleteBundles(const fs::path& root,const std::vector<std::string>& ids){
         remove(path);auto packed=path;packed+=L".share2";remove(packed);
         remove(root/L"library"/wide(asset+".json"));
     }
-    auto registryPath=root/L"sources.local.json";
-    if(fs::exists(registryPath))try{auto registry=readJson(registryPath,8ull<<20);for(auto& asset:selected)registry.erase(asset);writeJson(registryPath,registry);}catch(...){}
+    // Their source paths go from Reload's registry, which the caller names (it is outside the cache since review
+    // finding 18: mmd::sourceRegistryPath); none named, none changed.
+    std::error_code exists;
+    if(!registryPath.empty()&&fs::is_regular_file(registryPath,exists))try{auto registry=readJson(registryPath,8ull<<20);if(registry.is_object()){for(auto& asset:selected)registry.erase(asset);writeJson(registryPath,registry);}}catch(...){}
     return Json{{"removedFiles",files},{"removedBytes",bytes},{"pendingFiles",pending}};
 }
 static bool finite(Vec v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&std::abs(v.x)<=1e7f&&std::abs(v.y)<=1e7f&&std::abs(v.z)<=1e7f;}

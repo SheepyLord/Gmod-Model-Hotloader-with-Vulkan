@@ -12,7 +12,19 @@ if SERVER and not mmdhl.nativeEyeAdapter then
  mmdhl.nativeEyeAdapter=true
  local meta=FindMetaTable('Entity')
  local targetMethod,angleMethod,positionMethod=meta.SetEyeTarget,meta.ManipulateBoneAngles,meta.ManipulateBonePosition
+ -- A carrier's eye bones by index.
+ local eyes=setmetatable({},{__mode='k'})
+ local function eyesOf(rig)
+  local set=eyes[rig]
+  if not set then set={} for i,b in ipairs(rig.bones or {}) do if b.name=='Eye_L' or b.name=='Eye_R' then set[i-1]=true end end eyes[rig]=set end
+  return set
+ end
  local function eye(ent,index)
+  -- A dance turns and moves every bone of its dancer each tick, and nearly none is an eye. That shows in the carrier bound
+  -- to the entity, as long as it is the one mmdhl.GetRig would answer with; the full questions are asked for the rest.
+  local own=IsValid(ent) and ent:GetTable() local bound=own and own.MMDHLBoundRig
+  if bound and type(index)=='number' and not eyesOf(bound)[index] and not own.MMDHLLocalRig and not own.MMDHLPreviewRig and not own.MMDHLLocalRigKey and
+   ent:GetNW2String('MMDHLRig','')==bound.key then return false end
   local rig=mmdhl.IsMMD(ent) and mmdhl.GetRig(ent)
   local b=rig and rig.bones[index+1]
   return b and (b.name=='Eye_L' or b.name=='Eye_R')

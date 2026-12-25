@@ -1,0 +1,22 @@
+{
+  "cries": {
+    "sha256": "7cf7bab20d5effcb1202d73f7b17e841c6d6b50595db5aba6f4df67b083748b1",
+    "count": 1546
+  },
+  "women": {
+    "sha256": "c4c24d72eb7824327cc1049a21f0d06c8a4bbf829c7d6f206ea40285420143b0",
+    "count": 1805
+  },
+  "men": {
+    "sha256": "f1cceab7a1e6516b8fc121f3dea281ec78adb00d3915b762d9f55186ae3e263f",
+    "count": 1171
+  },
+  "bodies": {
+    "sha256": "83b23d85aa0d51fdf1eada58c600dfecbcbc87b01ac4eaee0d8da4ab90a06cc1",
+    "count": 1258
+  },
+  "things": {
+    "sha256": "00fd156b2fe322ac9c7d11a12d33e2e62331dbe86d17dd10f32d56d9666f26ab",
+    "count": 287
+  }
+}

@@ -58,6 +58,26 @@ local function camera()
  view.fov=view.fov or (IsValid(LocalPlayer()) and LocalPlayer():GetFOV() or 90)
  cameraFrame=frame cameraCache=view return view
 end
+-- Whether a bone with a body moves fast enough to need everything. The palette holds bone-to-world matrices
+-- (palette[bone+1]). nil the first time: the bones' places are known from now on.
+local function fastBody(state,rig,palette,config,delta)
+ local known=state.bones local bones=known or {}
+ state.bones=bones
+ local speed,angular=0,0
+ for _,body in ipairs(rig and rig.bodies or {}) do
+  local index=body.bone local matrix=palette[index+1]
+  if matrix then
+   local p,a=matrix:GetTranslation(),matrix:GetAngles()
+   local old=bones[index]
+   if old and delta>0 and delta<.5 then
+    speed=math.max(speed,p:Distance(old.pos)/delta)
+    angular=math.max(angular,math.abs(math.AngleDifference(a.p,old.ang.p))/delta,math.abs(math.AngleDifference(a.y,old.ang.y))/delta,math.abs(math.AngleDifference(a.r,old.ang.r))/delta)
+   end
+   if old then old.pos=p old.ang=a else bones[index]={pos=p,ang=a} end
+  end
+ end
+ if known then return speed>=config.speed or angular>=config.angular end
+end
 function mmdhl.UpdatePhysicsLOD(ent,palette)
  local now=RealTime() local state=ent.MMDPhysicsLOD or {lastVisible=now,divisor=1}
  local config=settings() local delta=now-(state.sampleAt or now)
@@ -78,30 +98,20 @@ function mmdhl.UpdatePhysicsLOD(ent,palette)
   state.bones=nil state.sampleAt=now state.lastVisible=now
   ent.MMDPhysicsLOD=state return
  end
- local fast=false local speed,angular=0,0
- local rig=mmdhl.GetRig(ent)
- state.bones=state.bones or {}
- -- The palette holds bone-to-world matrices (palette[bone+1]); only body bones are read.
- for _,body in ipairs(rig and rig.bodies or {}) do
-  local index=body.bone local matrix=palette[index+1]
-  if matrix then
-   local p,a=matrix:GetTranslation(),matrix:GetAngles()
-   local old=state.bones[index]
-   if old and delta>0 and delta<.5 then
-    speed=math.max(speed,p:Distance(old.pos)/delta)
-    angular=math.max(angular,math.abs(math.AngleDifference(a.p,old.ang.p))/delta,math.abs(math.AngleDifference(a.y,old.ang.y))/delta,math.abs(math.AngleDifference(a.r,old.ang.r))/delta)
-   end
-   if old then old.pos=p old.ang=a else state.bones[index]={pos=p,ang=a} end
-  end
- end
- if speed>=config.speed or angular>=config.angular or ent:GetNW2Bool('MMDHLPhysgunHeld',false) then state.fullUntil=now+.5 end
- fast=now<(state.fullUntil or 0)
  local view=camera()
  local distance=ent:NearestPoint(view.origin):Distance(view.origin)
  state.visible=visibility(ent,state,view,distance,now)
  if state.visible then state.lastVisible=now end
  local protected=ent==LocalPlayer() or hook.Run('MMDHLFullPhysics',ent)==true
- local divisor,paused,reason=mmdhl.PhysicsLODPolicy({distance=distance,visible=state.visible,hiddenFor=now-state.lastVisible,protected=protected,fast=fast},config,state.divisor,state.suspended)
+ local divisor,paused,reason=mmdhl.PhysicsLODPolicy({distance=distance,visible=state.visible,hiddenFor=now-state.lastVisible,protected=protected},config,state.divisor,state.suspended)
+ -- How fast it moves counts only where it would get less than everything, which is never the case near the player. Reading
+ -- every body's place and angles in every frame was most of what this function did.
+ if divisor==1 and not paused then state.bones=nil
+ else
+  local fast=fastBody(state,mmdhl.GetRig(ent),palette,config,delta)
+  if fast or ent:GetNW2Bool('MMDHLPhysgunHeld',false) then state.fullUntil=now+.5 end
+  if fast==nil or now<(state.fullUntil or 0) then divisor,paused,reason=1,false,'full priority' end
+ end
  local signature=divisor..':'..tostring(paused)
  if state.applied~=signature then
   local result,err=mmdhl.native.SetSecondaryQuality(mmdhl.GetInstance(ent),divisor,paused)
@@ -110,7 +120,7 @@ function mmdhl.UpdatePhysicsLOD(ent,palette)
  state.suspendedAt=paused and (state.suspendedAt or now) or nil
  state.suspendedSeconds=state.suspendedAt and now-state.suspendedAt or 0
  state.distance=distance state.divisor=divisor state.suspended=paused state.reason=reason
- state.speed=speed state.angularSpeed=angular state.sampleAt=now
+ state.sampleAt=now
  state.mode=full==0 and 'jiggle' or 'full'
  state.iterations=paused and 0 or math.min(full,math.max(2,math.ceil(full/divisor)))
  ent.MMDPhysicsLOD=state

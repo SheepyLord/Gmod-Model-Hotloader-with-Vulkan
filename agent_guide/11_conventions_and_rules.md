@@ -1,5 +1,7 @@
 # 11 — Conventions and rules for editing this repository
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Write code that looks like the code around it. The rules below are what the history and the
 tests enforce; most were learned from regressions (see [09_history_and_lineage.md](09_history_and_lineage.md)).
 

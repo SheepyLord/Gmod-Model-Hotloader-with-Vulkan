@@ -1,10 +1,12 @@
 -- Character bodygroup presets. Each PMX material slot is a carrier bodygroup;
 -- a preset stores absolute visibility per slot, and the default preset is
 -- applied to new ragdolls, NPCs and player models. Saved in library settings.
+-- A player model keeps the preset chosen for it on the panel, else the default,
+-- after respawns and model changes too (GitHub issue 47, ADR 0438).
 local native=mmdhl.native
 local library=mmdhl.library
 local L=mmdhl.L
-local function store(id) local entry=library.entries[id] return entry and entry.settings.bodygroups or {} end
+local function store(id) local entry=library.Row(id) return entry and entry.settings.bodygroups or {} end
 -- Preset names are table keys, and util.JSONToTable turns numeric ones ("1",
 -- "2024") into numbers when the library entry is read back. Names are strings.
 function mmdhl.BodygroupPresets(id)
@@ -17,6 +19,21 @@ function mmdhl.BodygroupSpawnState(id,name)
  local preset=mmdhl.BodygroupPresets(id)[name]
  return preset and preset.visible or nil
 end
+-- The preset a player model of this character shows (GitHub issue 47, ADR 0438): the one chosen on the library's
+-- panel the last time the character was used as the player model (library settings playerBodygroups: a name, '' for
+-- the authored look, false or none to follow the default), else the character's default preset. A chosen preset
+-- deleted since falls back to the default.
+function mmdhl.PlayerBodygroupPreset(id)
+ local entry=library.Row(id)
+ local chosen=entry and entry.settings.playerBodygroups
+ if chosen~=nil and chosen~=false then
+  chosen=tostring(chosen)
+  if chosen=='' or mmdhl.BodygroupPresets(id)[chosen] then return chosen end
+ end
+ return mmdhl.BodygroupDefault(id) or ''
+end
+-- Its visibility array (nil: the authored look), which actors.lua sends to the server.
+function mmdhl.PlayerModelParts(id) return mmdhl.BodygroupSpawnState(id,mmdhl.PlayerBodygroupPreset(id)) end
 local function authored(info)
  local visible={} for i,m in ipairs(info.materials or {}) do visible[i]=(m.alpha or 1)>0 end return visible
 end
@@ -24,17 +41,17 @@ local function save(id,presets,default)
  return library.Update(id,{bodygroups={presets=presets,default=default}})
 end
 function mmdhl.OpenBodygroupEditor(id,onChange)
- local UI=mmdhl.UI local entry=library.entries[id]
+ local UI=mmdhl.UI local entry=library.Row(id)
  if not UI or not entry then return end
  if IsValid(mmdhl.bodygroupEditor) then mmdhl.bodygroupEditor:Close() end
- local s,f=UI.metrics() local info=entry.info
+ local s,f=UI.metrics() local info=library.Manifest(id) or entry.info
  local frame=vgui.Create('DFrame') mmdhl.bodygroupEditor=frame
  frame:SetTitle('') frame:SetSize(math.min(ScrW()*.9,s(1080)),math.min(ScrH()*.9,s(720))) frame:Center() frame:MakePopup() frame:DockPadding(s(14),s(12),s(14),s(12)) frame.btnMinim:SetVisible(false) frame.btnMaxim:SetVisible(false)
  frame.Paint=function(_,w,h) draw.RoundedBox(6,0,0,w,h,Color(246,248,251)) end
  local header=frame:Add('DPanel') header:Dock(TOP) header:SetTall(s(38)) header:SetPaintBackground(false)
  local close=UI.button(header,L'common.close',function() frame:Close() end,s(32),f.Body) close:Dock(RIGHT) close:SetWide(s(90))
  local title=UI.label(header,L'bodygroups.title'..' · '..entry.name,f.Title,s(36)) title:Dock(FILL)
- if mmdhl.names then mmdhl.names.Bind(title,function(p) p:SetText(L'bodygroups.title'..' · '..(mmdhl.names.EntryName('character',entry))) end) end
+ if mmdhl.names then mmdhl.names.Bind(title,function(p) p:SetText(L'bodygroups.title'..' · '..(mmdhl.names.EntryLabel('character',entry))) end) end
  local hint=UI.label(frame,L'bodygroups.hint',f.Small,s(36)) hint:Dock(TOP) hint:SetWrap(true) hint:SetTextColor(UI.colors.muted)
  local left=frame:Add('DPanel') left:Dock(LEFT) left:SetWide(s(390)) left:SetPaintBackground(false) left:DockMargin(0,s(6),s(14),0)
  local presets=table.Copy(mmdhl.BodygroupPresets(id)) local default=mmdhl.BodygroupDefault(id)
@@ -79,8 +96,10 @@ function mmdhl.OpenBodygroupEditor(id,onChange)
  syncChecks()
  local function persist(message)
   if not save(id,presets,default) then status:SetText(L'bodygroups.save_failed') status:SetTextColor(Color(180,46,46)) return end
-  entry=library.entries[id] fillCombo() status:SetText(message) status:SetTextColor(UI.colors.muted)
+  entry=library.Row(id) fillCombo() status:SetText(message) status:SetTextColor(UI.colors.muted)
   if onChange then onChange() end
+  -- This character as the player's own player model follows its presets at once (actors.lua, ADR 0438).
+  if mmdhl.PlayerPartsChanged then mmdhl.PlayerPartsChanged(id) end
  end
  local saveButton=UI.button(buttons,L'bodygroups.save',function()
   local name=string.Trim(nameEntry:GetText())
@@ -126,8 +145,7 @@ function mmdhl.OpenBodygroupEditor(id,onChange)
     if IsValid(mmdhl.previewOwner) and mmdhl.previewOwner.previewHandle then mmdhl.previewOwner.previewHandle=nil mmdhl.previewOwner.previewAsset=nil end
     native.ClearPreview() mmdhl.previewOwner=frame
    end
-   native.RequestAsset(id)
-   previewInfo=mmdhl.Decode(native.AssetInfo(id))
+   previewInfo=mmdhl.pictures.Preview(id)
    if previewInfo then handle=native.CreatePreview(id,'{}') end
    draw.SimpleText(L'bodygroups.loading_preview',f.Body,w/2,h/2,Color(184,202,222),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) return
   end

@@ -246,9 +246,9 @@ for cause in ({'code': 'missing', 'component': 'runtime', 'message': 'Missing bi
     assert not windows(g, title) and len(notices(g, 'install.notice_binary')) == 1 and not notices(g), cause['code']
     banner = g.mmdhl.AddInstallationBanner(g.panel('DPanel'))
     assert banner.visible is True and banner.children[2].children[1].text.endswith(L(g, 'install.binary_problem') + '\n' + L(g, 'install.issue', feature=L(g, 'install.feature.core'), message=loader['message'])), banner.children[2].children[1].text
-# A warning (a game build no profile describes, after every Garry's Mod update): the window
+# A warning (a game compatibility check that actually failed): the window
 # first, the notice once it closes; later maps of the run get the notice at once.
-warning = {'code': 'game_unverified', 'component': 'game', 'message': 'untested', 'feature': 'rendering', 'warning': True}
+warning = {'code': 'game_check_failed', 'component': 'game', 'message': 'check failed', 'feature': 'rendering', 'warning': True}
 new_run(); lua, g = session(status(issues=[warning])); join(lua)
 assert len(windows(g, title)) == 1 and not notices(g), 'a warning kept the update window closed, or showed beside it'
 find(windows(g, title)[0], L(g, 'install.update.button.later')).DoClick(); lua.execute('RunTimers()')

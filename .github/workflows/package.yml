@@ -58,7 +58,7 @@ jobs:
           path: |
             vendor
             !vendor/dxvk
-          key: vendor-${{ hashFiles('dependencies.lock.json', 'scripts/bootstrap.py', 'scripts/patch-bullet-threading.py', 'scripts/shaders.py') }}
+          key: vendor-${{ hashFiles('dependencies.lock.json', 'scripts/bootstrap.py', 'scripts/patch-bullet-threading.py', 'scripts/shaders.py', 'active/engine.json') }}
 
       # The runner has no imported production models, so the dense-rig gate check
       # runs on the generated fixture only (the default cache is on drive H:).
@@ -73,6 +73,17 @@ jobs:
       - name: Test installer
         run: python tests/test_native_installer.py
 
+      - name: Build and test the separate active ragdoll module
+        run: |
+          $version = (Get-Content active/engine.json -Raw | ConvertFrom-Json).toolchain
+          rustup toolchain install $version --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Installing pinned Rust failed' }
+          $env:RUSTUP_TOOLCHAIN = $version
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          python scripts/build-active.py --bin build/bin/Release --test
+          if ($LASTEXITCODE) { throw 'Active ragdoll build failed' }
+
       # DXVK 3.1.1 (d3d9 only) with patches/dxvk, built with MSVC, Meson and Ninja;
       # its shaders use the glslang built above. The renderer's size and SHA-256
       # join the release record, so native_policy.lua knows the bundled d3d9.dll.
@@ -81,7 +92,7 @@ jobs:
           python -m pip install meson==1.12.1 ninja
           if ($LASTEXITCODE) { throw 'Installing Meson failed' }
           ./scripts/build-dxvk.ps1
-          python scripts/native_manifest.py --renderer build-dxvk/src/d3d9/d3d9.dll
+          python scripts/native_manifest.py --active --renderer build-dxvk/src/d3d9/d3d9.dll
           if ($LASTEXITCODE) { throw 'Recording the renderer failed' }
 
       - name: Stage GarrysMod folders
@@ -124,7 +135,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: vendor
-          key: vendor-linux64-${{ hashFiles('dependencies.lock.json', 'scripts/bootstrap.py', 'scripts/patch-bullet-threading.py', 'scripts/shaders.py', 'scripts/build-icu.py') }}
+          key: vendor-linux64-${{ hashFiles('dependencies.lock.json', 'scripts/bootstrap.py', 'scripts/patch-bullet-threading.py', 'scripts/shaders.py', 'active/engine.json', 'scripts/build-icu.py') }}
 
       # In the manylinux_2_28 container (AlmaLinux 8: glibc 2.28, GCC 14), so the files load
       # in every Steam Linux Runtime: bootstrap, ICU, the build, CTest, the renderer (DXVK

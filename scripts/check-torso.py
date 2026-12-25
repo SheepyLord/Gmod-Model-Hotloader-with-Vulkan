@@ -103,7 +103,7 @@ def models(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('paths', nargs='+')
-    p.add_argument('--worker', type=pathlib.Path, default=ROOT / 'build/bin/Release/mmdhl_worker.exe')
+    p.add_argument('--worker', type=pathlib.Path, default=ROOT / 'build/bin/Release/mmdhl_vanilla_worker.exe')
     p.add_argument('--glob', default='**/*', help="pattern inside each folder, e.g. '*/1_PMX/**/*.pmx'")
     p.add_argument('--sample', type=int, default=0, help='check at most N models, evenly spread')
     p.add_argument('--jobs', type=int, default=6)

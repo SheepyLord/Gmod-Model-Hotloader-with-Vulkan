@@ -178,9 +178,12 @@ function T.Forget(ids) for _,id in ipairs(ids or {}) do if valid(id) then file.D
 -- The stored record, or the VRM licence of a model imported before records were kept.
 local function recordFor(kind,id)
  local record=T.Get(kind,id) if record then return record end
- local lib=kind=='static' and mmdhl.props and mmdhl.props.library or mmdhl.library
- local entry=lib and istable(lib.entries) and lib.entries[id]
- if entry and istable(entry.info) and istable(entry.info.vrm) then return {vrm=entry.info.vrm} end
+ local info
+ if kind=='static' then
+  local lib=mmdhl.props and mmdhl.props.library local entry=lib and istable(lib.entries) and lib.entries[id]
+  info=entry and entry.info
+ elseif mmdhl.library and mmdhl.library.Row(id) then info=mmdhl.library.Manifest(id) end
+ if istable(info) and istable(info.vrm) then return {vrm=info.vrm} end
 end
 T.Record=recordFor
 -- Topics saved with the record (kept current by Save), else worked out now.

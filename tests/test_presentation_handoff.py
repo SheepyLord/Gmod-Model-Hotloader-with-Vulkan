@@ -6,14 +6,18 @@ root=Path(__file__).resolve().parents[1]
 lua=LuaRuntime(unpack_returned_tuples=True)
 lua.execute('''
 CLIENT=true
+CurTime=function() return 1 end RealTime=CurTime
+istable=function(v) return type(v)=='table' end
 EF_NODRAW=32
 IsValid=function(e)return type(e)=='table' and not e.removed end
 local callbacks={};hook={Add=function(_,name,f)callbacks[name]=f end,Remove=function()end}
 hooks=callbacks;timer={Simple=function(_,f)f()end}
-util={TableToJSON=function(v)return v end}
+util={TableToJSON=function(v)return '{}' end}
 local nextHandle=0
 created=0 destroyed=0 rebound=0
 mmdhl={native={},assets={}}
+mmdhl.NoteCharacter=function() end
+mmdhl.SettleCharacters=function() end
 mmdhl.native.RequestAsset=function()end
 mmdhl.native.AssetInfo=function()return {bones=1}end
 mmdhl.native.CreateInstance=function()nextHandle=nextHandle+1;created=created+1;return nextHandle end
@@ -43,6 +47,9 @@ function entity(id)
  function e:IsEffectActive(effect)return effect==EF_NODRAW and self.hidden==true end
  function e:IsDormant()return false end
  function e:GetNW2Bool(_,default)return default end
+ function e:GetNW2String(_,default)return default end
+ function e:GetNW2Float(_,default) return default end
+ function e:IsNPC() return self.id==10 end
  function e:GetClass()return self.id==10 and 'npc_citizen' or 'prop_ragdoll' end
  function e:GetNW2Int(k,default)if k=='MMDHLGeneration' then return self.generation end return default end
  function e:GetNW2Entity()return self.former end

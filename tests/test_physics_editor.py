@@ -431,7 +431,7 @@ def json_bridge(rt):
 
 
 SERVER_MOCKS = r'''
-SERVER=true CLIENT=false NOW=100 CurTime=function() return NOW end SysTime=CurTime
+SERVER=true CLIENT=false NOW=100 CurTime=function() return NOW end SysTime=CurTime RealTime=CurTime
 -- As in GMod: a table is valid only through its own IsValid method.
 IsValid=function(v) if type(v)~='table' then return false end local f=v.IsValid if not f then return false end return f(v) end
 isstring=function(v) return type(v)=='string' end istable=function(v) return type(v)=='table' end isfunction=function(v) return type(v)=='function' end isnumber=function(v) return type(v)=='number' end
@@ -890,10 +890,18 @@ spawn.execute(r'''
 AddCSLuaFile=function() end include=function() end cleanup.Register=function() end duplicator.RegisterEntityClass=function() end
 CONVARS.mmdhl_native_carrier={GetBool=function() return true end}
 ASSET=string.rep('d',64)
+mmdhl.pictures={Ready=function() return true end,Ask=function() return function() return true end end}
+-- Garry's Mod uses LuaJIT's xpcall extension for arguments.
+local xcall=xpcall
+xpcall=function(fn,catch,...) local args={...} return xcall(function() return fn(unpack(args)) end,catch) end
+ErrorNoHalt=error
+mmdhl.ReadyCarrier=function() end
+mmdhl.DecodeRig=function(r) return r end
 mmdhl.FeatureAvailable=function() return true end mmdhl.WithSpawnDefaults=function(p,o) return table.Copy(o or {}) end mmdhl.CanUseAsset=function() return true end
 mmdhl.GetInstance=function() return 0 end mmdhl.ActorOptions=function(o) return o end mmdhl.FacingPlayerAngles=function() return Angle(0,0,0) end mmdhl.CleanBodygroups=function(v) return v end mmdhl.NPCWeapon=function() end
 mmdhl.ValidSecondaryBackend=function(v) return v end mmdhl.ValidCollisionFlags=function(v) return v end mmdhl.CollideDefault=1
 mmdhl.native.RequestAsset=function() return true end mmdhl.native.AssetInfo=function() return py_encode({name='A'}) end
+mmdhl.native.PrepareCarrier=function() return {} end
 FITS={} FIT_FAIL=nil
 mmdhl.native.RequestCarrierFit=function(id,json) local o=util.JSONToTable(json) FITS[#FITS+1]=o if FIT_FAIL and FIT_FAIL(o) then return nil,'Invalid physics settings: schema_unsupported schema this module reads physics schema 1' end return true end
 NATIVE={} mmdhl.SpawnNative=function(p,id,o,done,flags) NATIVE[#NATIVE+1]={o=o,flags=flags} local e=ragdoll(KEY,o,p) e.asset=id if done then done(e) end return e end
@@ -1148,7 +1156,10 @@ RAGDOLL=setmetatable({key=RIG.key,index=33},Ent) ENTS={[33]=RAGDOLL} NULL={IsVal
 LocalPlayer=function() return {EyeAngles=function() return Angle() end,GetFOV=function() return 75 end,GetEyeTrace=function() return {Entity=RAGDOLL} end} end
 '''
 CLIENT_SETUP = r'''
-mmdhl.library={entries={}} mmdhl.IsMMD=function() return true end mmdhl.GetAsset=function() return string.rep('e',64) end mmdhl.GetRig=function(e) return e==RAGDOLL and RIG or NEWRIG end
+mmdhl.library={entries={}}
+function mmdhl.library.Row(id) return mmdhl.library.entries[id] end
+function mmdhl.library.Rows() return mmdhl.library.entries end
+mmdhl.IsMMD=function() return true end mmdhl.GetAsset=function() return string.rep('e',64) end mmdhl.GetRig=function(e) return e==RAGDOLL and RIG or NEWRIG end
 mmdhl.GetMetadata=function() return {model={materials={{name='skin',alpha=1},{name='skirt',alpha=1},{name='hidden',alpha=0}}}} end
 mmdhl.Decode=function(v) if type(v)=='string' then return util.JSONToTable(v) end return v end
 function answer(state,message,index,data) local blob=data and ('Z'..py_encode(data)) or '' feed({REQ_ID,state,message or '',index or 0,#blob,blob}) RECEIVERS.mmdhl_physics_status() end

@@ -1,6 +1,6 @@
 # Third-party components
 
-Exact source revisions are recorded in `dependencies.lock.json`; bootstrap records each downloaded archive's SHA-256 under `vendor/`. Source archives are fetched from the original GitHub repositories. Release ZIPs carry the applicable notices in `licenses/`; the drop-in packages carry them in `GarrysMod/bin/win64/LICENSES` (DXVK's in `DXVK-LICENSES` beside it), the Linux packages in `GarrysMod/garrysmod/lua/bin/LICENSES` with those of `licenses/linux` (the `-linux64-vulkan` package's renderer notices in `GarrysMod/bin/linux64/DXVK-LICENSES`). The source of every release is this repository.
+Exact source revisions are recorded in `dependencies.lock.json`; bootstrap fetches each of them with git from the original GitHub repositories, which checks every object it receives against the locked commit's hash. Release ZIPs carry the applicable notices in `licenses/`; the drop-in packages carry them in `GarrysMod/bin/win64/LICENSES` (DXVK's in `DXVK-LICENSES` beside it), the Linux packages in `GarrysMod/garrysmod/lua/bin/LICENSES` with those of `licenses/linux` (the `-linux64-vulkan` package's renderer notices in `GarrysMod/bin/linux64/DXVK-LICENSES`). The source of every release is this repository.
 
 | Component | Use | License |
 |---|---|---|
@@ -74,3 +74,11 @@ Engine-safe path romanization calls the [Windows ICU C API](https://learn.micros
 `native/secondary_mt.hpp`, `native/ordered_joint_setup.hpp`, and `native/opencl_solver_kernel.hpp` adapt Bullet's zlib-licensed dynamics and sequential impulse solver, with complete original notices retained and alterations marked. The ordered dispatcher preserves Bullet's reference manifold insertion/removal order while using its thread-safe allocators. The custom OpenCL kernel executes constraint iterations; the Bullet 3 full GPU rigid-body pipeline is not shipped as a working MMD backend.
 
 The optional runtime loader is Bullet's vendored CLEW: `clew.c`, Copyright (c) 2009 Organic Vectory B.V., George van Venrooij, under Boost Software License 1.0; `clew.h`, Copyright (c) 2009-2011 Organic Vectory B.V., KindDragon, under MIT, including Khronos OpenCL declarations. See `licenses/clew-Boost-1.0.txt` and `licenses/clew-MIT-Khronos.txt`. The OpenCL runtime (OpenCL.dll on Windows, the libOpenCL.so.1 ICD loader on Linux) is supplied by the user's graphics driver or system and is not redistributed. GPU probing runs in an owned, timeout-limited worker process.
+
+## Standalone 2.4.0
+
+The [RTX Model Hotloader](https://github.com/SheepyLord/Gmod-Workshop-RTX-Remix/tree/e2dabe5b572f098c32b210fb3bece335178002bd/packages/model-hotloader) supplied the character and Workshop changes. The [LZMA SDK decoder](native/hands/lzma/README.md) by Igor Pavlov is public domain.
+
+The active ragdoll server module is a separate **GPL-3.0-only** component. Its MIT bridge links [Delirium Physics](https://github.com/ronokopl/delirium-physics-no-game/tree/7d291653a478a7730caa2648997ac5417813a2cc) with the changes identified in its [notice](active/nldelirium-NOTICE.txt). The [source and locked build](active/README.md) include the [license](active/nldelirium-LICENSE.txt), the exact source revision and the Rust dependency lockfile. The module uses stand-in data.
+
+The standalone Workshop recordings have [separate terms](licenses/WORKSHOP-SOUNDS.md). They ship exclusively in the Steam upload. The public repository contains the playback code and timing tables.

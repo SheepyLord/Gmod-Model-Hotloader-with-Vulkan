@@ -2,6 +2,7 @@
 #include "validation_once.hpp"
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
 #else
 #include "posix.hpp"
 #include "release.hpp"
@@ -20,7 +21,7 @@ template<class T> T read(const Bytes& b,size_t at){if(at>b.size()||sizeof(T)>b.s
 std::mutex policyMutex;
 Json policy;
 struct Cached {Json profile;std::string error;};
-std::map<std::wstring,Cached> verified;
+std::map<std::wstring,Cached,std::less<>> verified;
 // Guards of unverified builds: the first observation, which later ones must equal.
 std::map<std::string,uintptr_t> learned;
 const std::set<std::string> libraries={"engine.dll","client.dll","vphysics.dll","materialsystem.dll","shaderapidx9.dll","stdshader_dx9.dll","stdshader_dx6.dll"};
@@ -148,7 +149,7 @@ const Json& requireGameBinary(const wchar_t* name){
 #else
  std::lock_guard lock(policyMutex);
  auto module=GetModuleHandleW(name);if(!module)throw std::runtime_error("Game library not loaded: "+utf8(name));
- auto found=verified.find(name);if(found!=verified.end()){if(!found->second.error.empty())throw std::runtime_error(found->second.error);return found->second.profile;}
+ auto found=verified.find(std::wstring_view(name));if(found!=verified.end()){if(!found->second.error.empty())throw std::runtime_error(found->second.error);return found->second.profile;}
  Cached result;
  try{
   if(policy.is_null())throw std::runtime_error("Compatibility policy not configured");
@@ -194,11 +195,44 @@ std::string rttiClass(const void* object,const wchar_t* library){
  return out;
 }
 #else
+namespace {
+// Memory protections of the pages some addresses lie in, asked for together; 0 where there is none. To answer for one address
+// VirtualQuery finds out how far its region goes, page by page: 8 microseconds for the engine's code, and each character and
+// frame asked about several such regions. The working set knows the single page: half a microsecond for five of them. One that is
+// not in it (never touched, paged out, a guard page) is asked about the long way.
+class PageProtections {
+ static constexpr size_t Most=32;std::array<PSAPI_WORKING_SET_EX_INFORMATION,Most> pages{};size_t count=0;bool asked=false;
+public:
+ void add(const void* p){if(count==Most)throw std::runtime_error("Too many interface slots");pages[count++].VirtualAddress=const_cast<void*>(p);}
+ void ask(){asked=QueryWorkingSetEx(GetCurrentProcess(),pages.data(),DWORD(count*sizeof(pages[0])))!=0;}
+ DWORD operator[](size_t i)const{
+  if(const auto& page=pages[i].VirtualAttributes;asked&&page.Valid)return DWORD(page.Win32Protection);
+  MEMORY_BASIC_INFORMATION region{};return VirtualQuery(pages[i].VirtualAddress,&region,sizeof(region))&&region.State==MEM_COMMIT?region.Protect:0;
+ }
+ bool readable(size_t i)const{const DWORD p=(*this)[i];return p&&!(p&(PAGE_NOACCESS|PAGE_GUARD));}
+ bool executable(size_t i)const{const DWORD p=(*this)[i];return (p&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY))&&!(p&PAGE_GUARD);}
+};
+// Whether an address lies in a loaded library's image.
+bool insideImage(HMODULE library,const void* p){
+ const auto base=reinterpret_cast<uintptr_t>(library),at=reinterpret_cast<uintptr_t>(p);
+ const auto nt=reinterpret_cast<const IMAGE_NT_HEADERS*>(base+reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+ return at>=base&&at-base<nt->OptionalHeader.SizeOfImage;
+}
+}
+// Every call looks at all of it anew: that the library is loaded, that the object and the slots can be read, and that each slot
+// still names executable memory inside the library.
 void requireOwnedSlots(void* object,const wchar_t* library,std::initializer_list<size_t> slots){
- requireGameBinary(library);auto owner=GetModuleHandleW(library);MEMORY_BASIC_INFORMATION memory{};
- if(!object||!VirtualQuery(object,&memory,sizeof(memory))||memory.State!=MEM_COMMIT||(memory.Protect&(PAGE_NOACCESS|PAGE_GUARD)))throw std::runtime_error("Unreadable game interface");
+ requireGameBinary(library);const auto owner=GetModuleHandleW(library);
+ // First and last byte: a pointer can lie across the border of two pages.
+ auto span=[](PageProtections& pages,const void* p){pages.add(p);pages.add(static_cast<const char*>(p)+sizeof(void*)-1);};
+ PageProtections head;if(object){span(head,object);head.ask();}
+ if(!owner||!object||!head.readable(0)||!head.readable(1))throw std::runtime_error("Unreadable game interface");
  auto table=*reinterpret_cast<void***>(object);
- for(auto slot:slots){if(!VirtualQuery(table+slot,&memory,sizeof(memory))||memory.State!=MEM_COMMIT||(memory.Protect&(PAGE_NOACCESS|PAGE_GUARD)))throw std::runtime_error("Unreadable game vtable");auto target=table[slot];if(!VirtualQuery(target,&memory,sizeof(memory))||memory.AllocationBase!=owner||!(memory.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY)))throw std::runtime_error("Game interface slot replaced or outside expected library");}
+ PageProtections entries;for(auto slot:slots)span(entries,table+slot);entries.ask();
+ for(size_t i=0;i<slots.size()*2;i++)if(!entries.readable(i))throw std::runtime_error("Unreadable game vtable");
+ PageProtections targets;for(auto slot:slots)targets.add(table[slot]);targets.ask();
+ for(size_t i=0;i<slots.size();i++)if(!insideImage(owner,table[slots.begin()[i]])||!targets.executable(i))
+  throw std::runtime_error("Game interface slot replaced or outside expected library");
 }
 std::string rttiClass(const void* object,const wchar_t* library){
  auto module=reinterpret_cast<uintptr_t>(GetModuleHandleW(library));if(!module||!object)return {};

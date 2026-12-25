@@ -41,6 +41,9 @@ lua.globals().py_decode = decode
 lua.globals().py_encode = lambda v: json.dumps(to_py(v), ensure_ascii=False)
 lua.execute(r'''
 mmdhl={library={entries={}},props={library={entries={}}}}
+function mmdhl.library.Row(id) return mmdhl.library.entries[id] end
+function mmdhl.library.Rows() return mmdhl.library.entries end
+function mmdhl.library.Manifest(id) local r=mmdhl.library.Row(id) return r and r.info end
 isstring=function(v) return type(v)=='string' end
 istable=function(v) return type(v)=='table' end
 isbool=function(v) return type(v)=='boolean' end

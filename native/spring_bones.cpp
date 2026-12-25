@@ -85,9 +85,9 @@ void SpringSystem::place(const std::vector<btTransform>& skin,bool keepBend){
 void SpringSystem::reset(const std::vector<btTransform>& skin){relativeDamping=springRelativeDamping();place(skin,false);}
 void SpringSystem::settle(const std::vector<btTransform>& skin){place(skin,true);}
 
-void SpringSystem::step(float dt,const std::vector<btTransform>& skin,float gravityScale,float dragScale,const WorldContact* world){
+void SpringSystem::step(float dt,const std::vector<btTransform>& skin,float gravityScale,float dragScale,const WorldContact* world,const Water* water){
  auto started=std::chrono::steady_clock::now();auto& d=*data;
- relativeDamping=springRelativeDamping();
+ relativeDamping=springRelativeDamping();submergedJoints=0;
  // VRM damping acts on world velocity, which drags every chain behind a
  // character that simply walks (about 45 degrees at 2 m/s with common hair
  // settings). Measured against the hips instead, steady locomotion and
@@ -104,9 +104,14 @@ void SpringSystem::step(float dt,const std::vector<btTransform>& skin,float grav
   auto head=parentCurrent*local.getOrigin();auto parentRotation=parentCurrent.getRotation();auto rest=quatRotate(parentRotation,j.axis);
   bool inCentre=centred(spring);auto c=centre(spring,skin);
   auto tail=inCentre?c*s.tail:s.tail,previous=inCentre?c*s.previousTail:s.previousTail;
+  // The tail's submerged fraction, as a sphere of its hit radius (at least 1 cm).
+  float wet=0;
+  if(water){float r=std::max(j.hitRadius,.01f*d.unitsPerMeter);wet=std::clamp((water->offset-water->normal.dot(tail)+r)/(2*r),0.f,1.f);if(wet>0)++submergedJoints;}
   float drag=std::clamp(j.dragForce*dragScale,0.f,1.f);
   auto inertia=(tail-previous)*(1-drag);if(!inCentre)inertia+=referenceStep*drag;
-  auto next=tail+inertia+rest*(j.stiffness*dt*d.unitsPerMeter)+j.gravityDir*(j.gravityPower*gravityScale*dt*d.unitsPerMeter);
+  float weight=j.gravityPower*gravityScale;
+  if(wet>0){inertia/=1+water->drag*wet*dt;weight*=1-water->strength*wet;}
+  auto next=tail+inertia+rest*(j.stiffness*dt*d.unitsPerMeter)+j.gravityDir*(weight*dt*d.unitsPerMeter);
   auto constrain=[&]{auto v=next-head;float l=v.length();next=head+(l>1e-7f?v/l:rest)*j.length;};
   constrain();
   if(bodyContacts)for(int ci:spring.colliders){auto& col=d.colliders[ci];if(col.bone<0)continue;

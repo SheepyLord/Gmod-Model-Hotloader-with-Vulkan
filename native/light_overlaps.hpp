@@ -44,7 +44,6 @@ inline void buildLightOverlaps(Model& m){
   }
  }
  m.lightOverlaps.clear();
- m.lightLayerRanks.assign(m.materials.size(),0);
  std::vector<std::vector<unsigned>> next(m.materials.size());
  for(auto& [key,group]:groups)if(group.size()>1){
   // Overlaid *materials* require per-pixel ownership, because their alpha
@@ -57,10 +56,27 @@ inline void buildLightOverlaps(Model& m){
    i=j;
   }
  }
- for(unsigned i=0;i<next.size();i++){
-  auto& edges=next[i];std::sort(edges.begin(),edges.end());edges.erase(std::unique(edges.begin(),edges.end()),edges.end());
-  for(unsigned j:edges)m.lightLayerRanks[j]=std::max(m.lightLayerRanks[j],m.lightLayerRanks[i]+1);
+ const auto ranked=[&](std::vector<unsigned>& ranks){
+  ranks.assign(m.materials.size(),0);
+  for(unsigned i=0;i<next.size();i++){
+   auto& edges=next[i];std::sort(edges.begin(),edges.end());edges.erase(std::unique(edges.begin(),edges.end()),edges.end());
+   for(unsigned j:edges)ranks[j]=std::max(ranks[j],ranks[i]+1);
+  }
+ };
+ ranked(m.lightLayerRanks);
+ // A lining lies on its cloth wound the other way, and leaving out back faces shows the right one of the two from either side. Where the cloth
+ // is two-sided all the same, its own back is there as well: a ray from inside meets both at one distance, and which one it takes
+ // changes with every new tree of the ray tracer (a whole coat turned from its lining's colour to its outside's and back while
+ // she stood still). There the later of the two stands off by its own normals, which is away from the other.
+ constexpr size_t Stack=16;                                  // of a crafted stack no more than these are compared
+ for(const auto& [key,group]:groups){
+  const auto other=groups.find(Key{key[0],key[2],key[1]});if(other==groups.end())continue;
+  for(size_t i=0;i<std::min(group.size(),Stack);i++)for(size_t j=0;j<std::min(other->second.size(),Stack);j++){
+   const unsigned a=group[i].material,b=other->second[j].material;
+   if(a<b&&(m.materials[a].twoSided||m.materials[b].twoSided))next[a].push_back(b);
+  }
  }
+ ranked(m.tracedLayerRanks);
 }
 inline std::vector<uint8_t> lightOverlapMask(const Model& model,const Snapshot& snapshot,float tolerance,
                                           std::span<const uint8_t> viewMask={}){

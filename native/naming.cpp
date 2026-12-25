@@ -7,6 +7,7 @@
 #endif
 #include <algorithm>
 #include <cctype>
+#include <mutex>
 #include <stdexcept>
 
 namespace mmd {
@@ -23,7 +24,10 @@ std::string readableName(std::string_view input,size_t maxBytes){
         }
         ~Transliterator(){utrans_close(value);}
     };
-    thread_local Transliterator transliterator;
+    // One for the process: opening it takes 40 to 110 ms, and one for each thread made the game's thread pay for it when it
+    // first named a material. It is not safe for two threads at once, and never closed, since ICU may go first at the end.
+    static Transliterator& transliterator=*new Transliterator();
+    static std::mutex turn;
 #ifdef _WIN32
     auto original=wide(input);
 #else
@@ -37,7 +41,10 @@ std::string readableName(std::string_view input,size_t maxBytes){
     for(size_t capacity=std::max<size_t>(256,original.size()*8+1);;){
         buffer.assign(capacity,0);std::copy(original.begin(),original.end(),buffer.begin());
         length=int32_t(original.size());int32_t limit=length;UErrorCode status=U_ZERO_ERROR;
-        utrans_transUChars(transliterator.value,buffer.data(),&length,int32_t(buffer.size()),0,&limit,&status);
+        {
+            std::lock_guard lock(turn);
+            utrans_transUChars(transliterator.value,buffer.data(),&length,int32_t(buffer.size()),0,&limit,&status);
+        }
         if(status==U_BUFFER_OVERFLOW_ERROR){capacity=std::max<size_t>(capacity*2,size_t(length)+1);continue;}
         if(U_FAILURE(status))throw std::runtime_error("Cannot transliterate model/material name");
         break;

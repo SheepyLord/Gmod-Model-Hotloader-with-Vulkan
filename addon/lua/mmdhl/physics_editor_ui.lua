@@ -361,6 +361,17 @@ function Tabs.feel(e,page,s,f)
  local mlabel=UI.label(page,L'physics_editor.material',f.Body,s(20)) mlabel:Dock(TOP) mlabel:DockMargin(0,s(8),0,0)
  local material=materialCombo(e,page,s,f,function() return e.draft.model.surfaceprop end,function(id) e:Edit(function(d) d.model.surfaceprop=id end) end,function() return e:PhysicsEnabled() end)
  material:Dock(TOP)
+ -- Dynamic ragdoll collision joints (ADR 0295-0297): the server's switch for every Model Hotloader ragdoll, live, not part
+ -- of this ragdoll's build. Only the host of the game can set a server's console variable.
+ if GetConVar('mmdhl_realistic_ragdoll') then
+  local anatomy=UI.checkbox(page,L'physics_editor.anatomy','mmdhl_realistic_ragdoll',f.Body,s(24)) anatomy:Dock(TOP) anatomy:DockMargin(0,s(12),0,0)
+  wrapLabel(page,L'physics_editor.anatomy.help',f.Small,s(16),muted)
+  wrapLabel(page,L'physics_editor.anatomy.more',f.Small,s(16),muted)
+  e:OnSync(function()
+   local host=game.SinglePlayer() or (IsValid(LocalPlayer()) and LocalPlayer():IsListenServerHost())
+   anatomy:SetEnabled(host) anatomy:SetTooltip(not host and L'physics_editor.anatomy.host_only' or false)
+  end)
+ end
  e:OnSync(function()
   local on=e:PhysicsEnabled() and not e.draft.model.automass resetMass:SetEnabled(on and e.draft.mass~=70) for _,b in ipairs(quick) do b:SetEnabled(on) end slider:SetEnabled(on) entry:Show()
   local adv=advanced() local lo,hi=adv and 1 or 10,adv and 500 or 300 slider:SetSlideX(math.Clamp((e.draft.mass-lo)/(hi-lo),0,1))
@@ -1084,8 +1095,8 @@ function mmdhl.OpenPhysicsEditor(ent)
  local UI=mmdhl.UI local s,f=UI.metrics()
  local e=setmetatable({ent=ent,asset=mmdhl.GetAsset(ent),rig=mmdhl.GetRig(ent),selected=6,syncs={},undo={},redo={},issues={},pages={},tabButtons={},s=s,f=f,level=P.Level()},Editor) E=e
  if not e.rig then notification.AddLegacy(L'physics_editor.error.not_ragdoll',NOTIFY_ERROR,5) E=nil return end
- local entry=mmdhl.library and mmdhl.library.entries and mmdhl.library.entries[e.asset]
- e.name=entry and (mmdhl.names and mmdhl.names.EntryName('character',entry) or entry.name) or e.asset:sub(1,12)
+ local entry=mmdhl.library and mmdhl.library.Row(e.asset)
+ e.name=entry and (mmdhl.names and mmdhl.names.EntryLabel('character',entry) or entry.name) or e.asset:sub(1,12)
  local scale=math.Clamp(ScrH()/1080,1,2) e.mono='MMDHL.PhysicsMono.'..math.Round(scale,2)
  surface.CreateFont(e.mono,{font='Consolas',size=math.Round(14*scale),weight=500,extended=true})
  -- The world layer: clicks select bodies, the right button orbits, the wheel zooms.

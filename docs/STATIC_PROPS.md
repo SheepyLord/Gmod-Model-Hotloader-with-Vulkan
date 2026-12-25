@@ -122,7 +122,7 @@ Everything is under `garrysmod/data/mmd_hotloader/static/`:
 | `library/` | Names, folders, favorites and last size |
 | `sources.local.json` | Private absolute source paths for Reimport; never shared |
 
-Servers record approvals in `approved.json` under `props`. They limit uploads with these convars (default, and the most they may be raised to since 2.3.1):
+Servers record approvals in `approved.json` under `props`. They limit uploads with these convars (default, and the most they may be raised to since 2.3.1). Superadmins and the host of a listen server can also change them in the spawn menu, under **Utilities → Admin → External Models** and at the end of **Physics & Performance**:
 - `mmdhl_prop_max_package_mb` (256, up to 2048)
 - `mmdhl_prop_max_expanded_mb` (1024, up to 4096)
 - `mmdhl_prop_max_texture_dimension` (4096, up to 16384)

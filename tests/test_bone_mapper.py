@@ -360,6 +360,8 @@ mmdhl.native={
  GetCapabilities=function() return util.TableToJSON({characterImport={version=1,probeVersion=1,requestVersion=1,formats={'fbx','glb','gltf','dae'}}}) end,
  BeginImport=function(source,json) CALLS[#CALLS+1]={source=source,options=util.JSONToTable(json)} return #CALLS end}
 mmdhl.library={entries={}}
+function mmdhl.library.Row(id) return mmdhl.library.entries[id] end
+function mmdhl.library.Rows() return mmdhl.library.entries end
 ''')
 lua.execute('local native,L=mmdhl.native,mmdhl.L local library=mmdhl.library ' + definition(lua, LIBRARY, 'function library.StartImport'))
 # The character import options (full-size textures) and their ConVar, the block before StartImport.
@@ -546,7 +548,7 @@ for header in ("hook.Add('Think','MMDHL.LibraryImport'", 'function library.Brows
         chunk += '\nSTART_IMPORT=startImport'
     lua.execute('local native,L=mmdhl.native,mmdhl.L local library=mmdhl.library '
                 'local function validId(id) return type(id)=="string" and #id==64 and not id:find("[^a-f0-9]") end '
-                'local function writeSettings(id,settings) WROTE={id,settings} return true end ' + chunk)
+                'local function current() return library.entries end local function writeSettings(id,settings) WROTE={id,settings} return true end ' + chunk)
 lua.execute(r'''
 local BM,library=mmdhl.boneMapper,mmdhl.library
 local think=HOOKS['Think/MMDHL.LibraryImport']
@@ -568,7 +570,7 @@ mmdhl.native.Browse=function() error('the picker must not open') end
 assert(library.BrowseImport()==false and popped and library.status==mmdhl.L'bonemap.window_open')
 BM.frame=nil
 -- The badge state: set on a failure, removed on success, nothing written when already clear.
-local id=string.rep('8',64) library.entries[id]={id=id,settings={folder='x'}} library.Refresh=function() end
+local id=string.rep('8',64) library.entries[id]={id=id,settings={folder='x'}} library.Relist=function() end
 WROTE=nil assert(library.SetFitStatus(id,{ok=true}) and WROTE==nil)
 assert(library.SetFitStatus(id,{ok=false,missing={'a'}}) and WROTE[2].fit.ok==false and WROTE[2].fit.missing[1]=='a' and WROTE[2].folder=='x')
 library.entries[id].settings=WROTE[2] assert(library.SetFitStatus(id,{ok=true}) and WROTE[2].fit==nil and WROTE[2].folder=='x')
@@ -667,6 +669,7 @@ lua.execute('local native,L=mmdhl.native,mmdhl.L ' + definition(lua, SERVER_LUA,
 lua.execute(r'''
 local VB='ValveBiped.Bip01_'
 local id=string.rep('b',64) local path='mmd_hotloader/fit_overrides/'..id..'.json'
+mmdhl.pictures={Ready=function() return true end,Ask=function() return function() return true end end}
 mmdhl.cleanupGeneration=0
 mmdhl.FeatureAvailable=function() return true end mmdhl.WithSpawnDefaults=function(p,o) return o end
 mmdhl.CanUseAsset=function() return true end mmdhl.LoadAsset=function() end
@@ -730,7 +733,8 @@ local sent={} net.Start=function() end net.WriteUInt=function() end net.WriteStr
 mmdhl.CanUseAsset=function() return true end RealTime=function() return 10 end mmdhl.CleanArmsParts=function(t) return t end
 mmdhl.LoadAsset=function(asset,cb) cb({name='Hero'}) end mmdhl.ActorOptions=function(o) return o end mmdhl.PublishRig=function() end
 local prepared mmdhl.native.PrepareCarrier=function(asset,json) prepared=util.JSONToTable(json) return util.TableToJSON({key='rig'}) end
-RECEIVERS.mmdhl_arms_preview(0,{})
+mmdhl.PublishPreviewRig=mmdhl.PublishRig mmdhl.DecodeRig=mmdhl.Decode
+RECEIVERS.mmdhl_arms_preview(0,{IsAdmin=function() return false end})
 assert(prepared.role=='arms' and prepared.boneMap[VB..'L_Calf']==3 and sent[1]=='rig','the arms preview is fitted with the saved pins')
 SAY('PASS: the first-person arms preview takes the saved pins')
 ''')

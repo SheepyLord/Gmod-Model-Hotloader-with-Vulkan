@@ -234,7 +234,10 @@ a newer addon is ignored with a notice, never half applied.
 | `mmdhl_physics_editor_cooldown` | 3 | seconds between two builds of one player |
 | `mmdhl_physics_editor_budget` | 20 | builds per player per 10 minutes (0: unlimited; superadmins are exempt) |
 
-All three are replicated, so players see why the editor is read-only. Anyone may
+All three are replicated, so players see why the editor is read-only. Since 2.3.1 they can also be
+changed in the spawn menu (Q → Utilities → Admin → External Models, or the end of Physics &
+Performance) by single player, the host of a listen server and superadmins; the server hook
+`MMDHLCanChangeServerSettings(ply, name, value)` may decide otherwise. Anyone may
 open the editor and look; changing a ragdoll also needs the sandbox edit
 permission (`CanProperty` with `mmdhl_physics`, so prop protection decides about
 other players' ragdolls). Saving or forgetting a model's default is for single

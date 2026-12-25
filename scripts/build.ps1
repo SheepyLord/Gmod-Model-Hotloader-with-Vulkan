@@ -1,6 +1,8 @@
 param([ValidateSet('Debug','Release')][string]$Configuration='Release',[switch]$SkipBootstrap)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
+$sourcesBefore=$env:MMDHL_SOURCES_DIR
+$env:MMDHL_SOURCES_DIR=Join-Path $root 'build/test-sources'
 Push-Location $root
 try {
     if(-not $SkipBootstrap){ python scripts/bootstrap.py; if($LASTEXITCODE){throw 'Bootstrap failed'} }
@@ -37,4 +39,4 @@ try {
     if($LASTEXITCODE){throw 'Asynchronous scheduling validation failed'}
     & "build/bin/$Configuration/mmdhl_props_tests.exe"
     if($LASTEXITCODE){throw 'Static prop cache, collision and material validation failed'}
-} finally { Pop-Location }
+} finally { Pop-Location; $env:MMDHL_SOURCES_DIR=$sourcesBefore }

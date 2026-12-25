@@ -1,8 +1,14 @@
 #include "runtime.hpp"
+#include "hands/system.hpp"
+#include "damage.hpp"
+#include "wet.hpp"
+#include "life.hpp"
 #include "secondary.hpp"
 #include "scene.hpp"
+#include "skin_stream.hpp"
 #include "jobs.hpp"
 #include "compute_solver.hpp"
+#include "presentation_matrix.hpp"
 #include <BulletSoftBody/btSoftBodyRigidBodyCollisionConfiguration.h>
 #include <BulletSoftBody/btSoftBodyHelpers.h>
 #include <BulletDynamics/ConstraintSolver/btGeneric6DofSpringConstraint.h>
@@ -54,15 +60,33 @@ struct World::Impl {
         dynamics.getSolverInfo().m_solverMode&=~SOLVER_RANDMIZE_ORDER;
     }
 };
+// What a running draw keeps (DrawScope): per thread, as the world a realm's calls are bound to is.
+namespace {
+struct Retired {unsigned drawing=0;std::vector<std::unique_ptr<Instance>> instances;std::vector<std::unique_ptr<World>> worlds;};
+Retired& retired(){static thread_local Retired kept;return kept;}
+}
+static thread_local World* boundWorld=nullptr;
 World::World():impl(std::make_unique<Impl>(this)){initializeBulletScheduler();}
-World::~World(){clear();}
+World::~World(){
+    // Its own instances go before it does, those a running draw keeps included.
+    auto& kept=retired().instances;
+    for(size_t i=0;i<kept.size();)if(kept[i]->owner==this){auto gone=std::move(kept[i]);kept.erase(kept.begin()+std::ptrdiff_t(i));}else ++i;
+    endGrab();instances.clear();clear();
+    if(boundWorld==this)boundWorld=nullptr;
+}
 btSoftRigidDynamicsWorld& World::dynamics(){return impl->dynamics;}
 static std::unique_ptr<World> singleton;
-static thread_local World* boundWorld=nullptr;
 WorldScope::WorldScope(World* value):previous(boundWorld){boundWorld=value;}
 WorldScope::~WorldScope(){boundWorld=previous;}
 World& world(){if(boundWorld)return *boundWorld;if(!singleton)singleton=std::make_unique<World>();return *singleton;}
 void shutdownWorld(){singleton.reset();}
+DrawScope::DrawScope(){++retired().drawing;}
+DrawScope::~DrawScope(){
+    auto& kept=retired();if(--kept.drawing)return;
+    // An instance's world outlives it.
+    auto worlds=std::move(kept.worlds);auto instances=std::move(kept.instances);kept.worlds.clear();kept.instances.clear();
+}
+void retireWorld(std::unique_ptr<World> gone){if(gone&&retired().drawing)retired().worlds.push_back(std::move(gone));}
 // Counted per realm: file access asks whether this process also runs the server
 // (single player or listen host), which a remote server's client scripts cannot change.
 static std::atomic<unsigned> clientRealms=0,serverRealms=0;
@@ -70,10 +94,15 @@ void acquireRuntimeRealm(bool server){++(server?serverRealms:clientRealms);}
 void releaseRuntimeRealm(bool server){auto& count=server?serverRealms:clientRealms;unsigned value=count.load();while(value&&!count.compare_exchange_weak(value,value-1)){}
  if(value&&clientRealms.load()+serverRealms.load()==0){shutdownWorld();publishScene({});shutdownCompute();shutdownJobs();}}
 bool localServerRealm(){return serverRealms.load()>0;}
-uint64_t World::create(std::shared_ptr<Model> m,const Json& options){auto id=next++;auto p=std::make_unique<Instance>(*this,std::move(m),id,options);instances.emplace(id,std::move(p));return id;}
+uint64_t World::create(std::shared_ptr<Model> m,const Json& options,std::shared_ptr<const Rig> rig){auto id=next++;auto p=std::make_unique<Instance>(*this,std::move(m),id,options,std::move(rig));instances.emplace(id,std::move(p));return id;}
 Instance& World::get(uint64_t id){auto it=instances.find(id);if(it==instances.end())throw std::runtime_error("Expired instance handle");return *it->second;}
-void World::remove(uint64_t id){if(impl->grabInstance==id)endGrab();instances.erase(id);}
-void World::clear(){endGrab();instances.clear();for(auto& [id,m]:mirrors)dynamics().removeRigidBody(m->body.get());mirrors.clear();accumulator=time=0;}
+void World::remove(uint64_t id){
+    if(impl->grabInstance==id)endGrab();
+    auto it=instances.find(id);if(it==instances.end())return;
+    auto gone=std::move(it->second);instances.erase(it);
+    if(retired().drawing)retired().instances.push_back(std::move(gone));
+}
+void World::clear(){endGrab();if(retired().drawing)for(auto& [id,p]:instances)retired().instances.push_back(std::move(p));instances.clear();for(auto& [id,m]:mirrors)dynamics().removeRigidBody(m->body.get());mirrors.clear();accumulator=time=0;}
 void World::captureBefore(){for(auto& [id,m]:mirrors)if(m->body->getInvMass()>0){
     m->beforeLinear=m->body->getLinearVelocity();m->beforeAngular=m->body->getAngularVelocity();
     // Locked axes have zero inverse inertia. Inverting that singular tensor
@@ -188,13 +217,13 @@ void World::drivePhysgun(){
     r.applyTorque(r.getWorldTransform().getBasis()*local);r.activate(true);
 }
 
-Instance::Instance(World& w,std::shared_ptr<Model> m,uint64_t handle,const Json& options):id(handle),owner(&w),model(std::move(m)){
+Instance::Instance(World& w,std::shared_ptr<Model> m,uint64_t handle,const Json& options,std::shared_ptr<const Rig> rig):id(handle),owner(&w),model(std::move(m)){
     float height=model->maximum.y()-model->minimum.y();scale=resolveSourceScale(options,height)*Inch;if(!std::isfinite(scale)||scale<.0001f||scale>100)throw std::runtime_error("Invalid model scale");
     auto position=jvec(options.value("position",Json::array()))*Inch;auto rotation=jvec(options.value("angles",Json::array()));btQuaternion q;q.setEulerZYX(rotation.y()*SIMD_RADS_PER_DEG,rotation.x()*SIMD_RADS_PER_DEG,rotation.z()*SIMD_RADS_PER_DEG);placement=btTransform(q,position);
     if(options.contains("center"))placement.setOrigin(jvec(options.at("center"))*Inch-placement.getBasis()*toSource((model->minimum+model->maximum)*.5f)*scale);
-    size_t n=model->bones.size();local.resize(n,btTransform::getIdentity());global=skin=manual=local;drivers.resize(n,-1);morphWeights.resize(model->morphs.size());lastImpulseWeights=morphWeights;
+    size_t n=model->bones.size();local.resize(n,btTransform::getIdentity());global=skin=manual=local;manualScale.assign(n,btVector3(1,1,1));drivers.resize(n,-1);morphWeights.resize(model->morphs.size());lastImpulseWeights=morphWeights;
     sourceControl.resize(n,-1);evaluate(false);
-    try{sceneOwner=options.value("sourceEntity",uint64_t(0));if(options.value("backend","")=="source"){secondaryBackend=options.value("secondaryBackend",std::string("reference"));sourceRig=std::make_shared<Rig>(options.contains("rigManifest")?rigFromManifest(options.at("rigManifest")):fitRig(*model,options));validateRig(*sourceRig,*model);secondaryBroadphase=options.value("secondaryBroadphase",secondaryBroadphaseDefault());isSapBroadphase(secondaryBroadphase);presentationDriven=options.value("presentationDriven",false);scale=sourceRig->scale*Inch;sourcePose=global;for(size_t i=0;i<sourceRig->bones.size();i++){int b=sourceRig->bones[i].mmd;if(b>=0)sourceControl[b]=int(i);for(int alias:sourceRig->bones[i].aliases)sourceControl[alias]=int(i);}secondary=std::make_unique<Secondary>(*this);secondary->setCollisionFlags(options.contains("collisionFlags")?options.at("collisionFlags").get<unsigned>():options.contains("secondaryCollision")?collisionFlagsForLevel(options.at("secondaryCollision").get<int>()):Collide::Default);}else buildPhysics(options);publish(0);}catch(...){for(auto& s:softBodies)w.dynamics().removeSoftBody(s.body.get());for(auto& j:joints)w.dynamics().removeConstraint(j.get());for(auto& b:bodies)w.dynamics().removeRigidBody(b->rigid.get());throw;}
+    try{sceneOwner=options.value("sourceEntity",uint64_t(0));if(options.value("backend","")=="source"){secondaryBackend=options.value("secondaryBackend",std::string("reference"));sourceRig=rig?std::move(rig):std::make_shared<const Rig>(options.contains("rigManifest")?rigFromManifest(options.at("rigManifest")):fitRig(*model,options));validateRig(*sourceRig,*model);secondaryBroadphase=options.value("secondaryBroadphase",secondaryBroadphaseDefault());isSapBroadphase(secondaryBroadphase);presentationDriven=options.value("presentationDriven",false);scale=sourceRig->scale*Inch;sourcePose=global;for(size_t i=0;i<sourceRig->bones.size();i++){int b=sourceRig->bones[i].mmd;if(b>=0)sourceControl[b]=int(i);for(int alias:sourceRig->bones[i].aliases)sourceControl[alias]=int(i);}secondary=std::make_unique<Secondary>(*this);secondary->setCollisionFlags(options.contains("collisionFlags")?options.at("collisionFlags").get<unsigned>():options.contains("secondaryCollision")?collisionFlagsForLevel(options.at("secondaryCollision").get<int>()):Collide::Default);}else buildPhysics(options);publish(0);}catch(...){for(auto& s:softBodies)w.dynamics().removeSoftBody(s.body.get());for(auto& j:joints)w.dynamics().removeConstraint(j.get());for(auto& b:bodies)w.dynamics().removeRigidBody(b->rigid.get());throw;}
     if(!sourceRig&&options.value("frozen",false))freeze(true);
 }
 Instance::~Instance(){
@@ -345,7 +374,30 @@ void Instance::freeze(bool value){
 }
 void Instance::applyPose(){evaluate(false);for(auto& b:bodies)if(b->bone>=0){auto t=placement*convert(global[b->bone],scale)*b->offset;b->rigid->setWorldTransform(t);b->rigid->setInterpolationWorldTransform(t);b->rigid->setLinearVelocity(btVector3(0,0,0));b->rigid->setAngularVelocity(btVector3(0,0,0));owner->dynamics().updateSingleAabb(b->rigid.get());}for(auto& s:softBodies){for(size_t i=0;i<s.vertexIndices.size();i++){auto& n=s.body->m_nodes[int(i)];n.m_x=n.m_q=placement*(toSource(skinPosition(model->vertices[s.vertexIndices[i]],skin))*scale);n.m_v.setZero();}s.body->updateNormals();}publish(owner->time);}
 void Instance::updatePose(){evaluate(true);poseDirty=true;}
-void Instance::setBonePose(size_t bone,const btTransform& transform){
+void Instance::updateFace(){if(boneMorphs()!=evaluatedBoneMorphs)evaluate(true);poseDirty=true;}
+// The pins follow the manual pose (ADR 0376): a posed bone's children inherit its pose (the user, 2026-12-07), so
+// every bone a dynamic body drives below a posed bone (through the bones nothing drives) follows it; a posed bone a
+// dynamic body drives is held too, with the dynamic bones above it up to the first that is not.
+bool Instance::updatePins(){
+    const auto& m=*model;const size_t n=m.bones.size();std::vector<uint8_t> pins(n,0);
+    if(sourceRig){
+        std::vector<uint8_t> dynamic(n,0);
+        for(auto body:m.bodies){int b=boneIndex(nanoemModelRigidBodyGetBoneObject(body));
+            if(b>=0&&size_t(b)<n&&sourceControl[size_t(b)]<0&&nanoemModelRigidBodyGetTransformType(body)!=NANOEM_MODEL_RIGID_BODY_TRANSFORM_TYPE_FROM_BONE_TO_SIMULATION)dynamic[size_t(b)]=1;}
+        // Spring bones (VRM): the ones the springs drive now, and the ones pinned before.
+        if(secondary)for(size_t i=0;i<n;i++)if(sourceControl[i]<0&&(secondary->drives(i)||pinnedBone(i)))dynamic[i]=1;
+        auto posed=[&](size_t i){const auto& t=manual[i];return t.getOrigin().length2()>1e-12f||std::fabs(t.getRotation().w())<1-1e-6f;};
+        std::vector<uint8_t> below(n,0);
+        for(auto index:m.order){const size_t i=size_t(index);const int parent=m.bones[i].parent;
+            below[i]=sourceControl[i]<0&&(posed(i)||(parent>=0&&size_t(parent)<n&&below[size_t(parent)]));if(below[i]&&dynamic[i])pins[i]=1;}
+        for(size_t i=0;i<n;i++)if(dynamic[i]&&posed(i))
+            for(int b=m.bones[i].parent,depth=0;b>=0&&depth<=int(n)&&dynamic[size_t(b)]&&!pins[size_t(b)];b=m.bones[size_t(b)].parent,depth++)pins[size_t(b)]=1;
+    }
+    if(pins==pinned)return false;
+    pinned=std::move(pins);return true;
+}
+void Instance::setBonePose(size_t bone,const btTransform& transform){setBonePose(bone,transform,manualScale.at(bone));}
+void Instance::setBonePose(size_t bone,const btTransform& transform,const btVector3& boneScale){
     if(frozen){
         auto pivot=placement*convert(global.at(bone),scale);
         auto delta=pivot*convert(manual.at(bone).inverse()*transform,scale)*pivot.inverse();
@@ -359,7 +411,10 @@ void Instance::setBonePose(size_t bone,const btTransform& transform){
             auto& node=soft.body->m_nodes[int(n)];node.m_x=node.m_q=node.m_x.lerp(delta*node.m_x,std::clamp(weight,0.f,1.f));node.m_v.setZero();
         }soft.body->updateNormals();}
     }
-    manual.at(bone)=transform;manualVersion++;updatePose();
+    manual.at(bone)=transform;manualScale.at(bone)=boneScale;manualVersion++;
+    // A change of the pinned bones rebuilds the hair and clothing world with them as followers.
+    if(secondary&&updatePins())reset();
+    updatePose();
 }
 void Instance::reset(){if(secondary){
     // Rebuild only the secondary world, including its solver/contact history.
@@ -389,7 +444,7 @@ void Instance::setSecondaryBackend(const std::string& backend){
     secondary->resetReason="backend_change";
 }
 Json Instance::diagnostics(bool detailed) const {
-    if(secondary){auto j=secondary->diagnostics(detailed);j["quality"]=secondary->qualityInfo();j.update({{"id",id},{"asset",model->id},{"sourceObjects",18},{"sourceTimestamp",sourceTimestamp},{"rig",sourceRig->key},{"presentationDriven",presentationDriven},{"presentationSmoothingMs",presentationDelay*1000},{"presentationUpdateIntervalMs",presentationUpdateInterval*1000},{"sourceError",sourceError},{"presentationFrame",presentationFrame},{"sourceUnitsPerPmx",sourceRig->scale},{"deformMs",deformMs}});
+    if(secondary){auto j=secondary->diagnostics(detailed);j["quality"]=secondary->qualityInfo();j.update({{"id",id},{"asset",model->id},{"sourceObjects",18},{"sourceTimestamp",sourceTimestamp},{"heldPoses",heldPoses},{"rig",sourceRig->key},{"presentationDriven",presentationDriven},{"presentationSmoothingMs",presentationDelay*1000},{"presentationUpdateIntervalMs",presentationUpdateInterval*1000},{"sourceError",sourceError},{"presentationFrame",presentationFrame},{"sourceUnitsPerPmx",sourceRig->scale},{"deformMs",deformMs}});
         // Bones with no Source-driven bone at or above them stayed at the world origin before 2.3.0.
         // floatingRoots: those that ride with the pelvis (MMD control roots such as グルーブ and what
         // hangs from them); anchoredGoals: the IK goals that ride on a Source-driven bone of their
@@ -411,11 +466,15 @@ void Instance::submitSourcePose(std::span<const btTransform> physical,std::span<
  if(!sourceRig||physical.size()!=18||manipulation.size()!=sourceRig->bones.size()||!std::isfinite(timestamp))throw std::runtime_error("Source pose does not match rig");
  if(presentationDriven)return;
  if(timestamp<=sourceTimestamp)return;
- auto old=sourcePose;std::vector<btTransform> live(sourceRig->bones.size());auto c=basis();
+ const int root=sourceRig->bones[0].mmd;
+ const auto oldOrigin=sourcePose[root].getOrigin();
+ std::vector<btTransform> live(sourceRig->bones.size());
  for(size_t i=0;i<live.size();i++){auto& b=sourceRig->bones[i];if(b.physics>=0)live[i]=physical[b.physics];else live[i]=(b.parent>=0?live[b.parent]*sourceRig->bones[b.parent].rest.inverse():btTransform::getIdentity())*b.rest*manipulation[i];
-  auto drive=[&](int mmd){if(mmd<0)return;auto delta=live[i]*b.rest.inverse()*rigMeshBind(*sourceRig);auto sourcePosition=delta*(toSource(model->bones[mmd].position)*sourceRig->scale);auto relative=placement.inverse()*btTransform(delta.getBasis(),sourcePosition*Inch);sourcePose[mmd]=btTransform(c.transpose()*relative.getBasis()*c,fromSource(relative.getOrigin())/scale);};drive(b.mmd);for(int alias:b.aliases)drive(alias);
  }
- bool teleport=sourceTimestamp<0||(sourcePose[sourceRig->bones[0].mmd].getOrigin()-old[sourceRig->bones[0].mmd].getOrigin()).length()>80;
+ // Share the client's transform for bones and aliases. This reads the
+ // bind from the manifest once per pose.
+ drivePose(live,sourcePose);
+ bool teleport=sourceTimestamp<0||(sourcePose[root].getOrigin()-oldOrigin).length()>80;
  double elapsed=sourceTimestamp<0?1./60:timestamp-sourceTimestamp;sourceTimestamp=timestamp;
  sourceTeleport=sourceTeleport||teleport;pendingSourceDelta+=elapsed;if(!defer)stepSource();
 }
@@ -468,21 +527,66 @@ void Instance::markTeleport(double seconds){
  if(!std::isfinite(seconds))throw std::runtime_error("Invalid teleport window");
  teleportMarkSeconds=std::max(teleportMarkSeconds,std::clamp(seconds,0.,1.));
 }
-void Instance::submitPresentationPose(std::span<const btTransform> raw,double timestamp,uint64_t frame){
- if(!sourceRig||!presentationDriven||raw.size()!=sourceRig->bones.size()||!std::isfinite(timestamp))throw std::runtime_error("Invalid presentation pose");
+bool Instance::waterPlane(btVector3& normal,float& offset)const{
+ if(!std::isfinite(waterHeight))return false;
+ // The horizontal Source surface through the same transform the poses take
+ // (submitPresentationPose): metres, the placement's frame, PMX axes and units.
+ normal=fromSource(placement.getBasis().transpose()*btVector3(0,0,1)).normalized();
+ offset=normal.dot(fromSource(placement.inverse()*btVector3(0,0,waterHeight*Inch))/scale);
+ return true;
+}
+void Instance::drivePose(std::span<const btTransform> carrier,std::vector<btTransform>& pose) const{
+ const auto c=basis();const auto bind=rigMeshBind(*sourceRig);const auto inverse=placement.inverse();
+ for(size_t i=0;i<carrier.size()&&i<sourceRig->bones.size();i++){
+  auto& bone=sourceRig->bones[i];auto delta=carrier[i]*bone.rest.inverse()*bind;
+  auto drive=[&](int index){if(index<0)return;auto position=delta*(toSource(model->bones[index].position)*sourceRig->scale);auto relative=inverse*btTransform(delta.getBasis(),position*Inch);pose[index]=btTransform(c.transpose()*relative.getBasis()*c,fromSource(relative.getOrigin())/scale);};
+  drive(bone.mmd);for(int alias:bone.aliases)drive(alias);
+ }
+}
+void Instance::submitPresentationPose(std::span<const btTransform> raw,double timestamp,uint64_t frame){submitPresentationPose(raw,{},timestamp,frame);}
+// Whether arms and legs are as the model was made, all fourteen joints of them, however the whole is turned: nobody who stands, lies or
+// falls has that. (Fingers and the like say nothing: the physics does not have them.)
+static bool unposed(const Rig& rig,std::span<const btTransform> bones){
+ static constexpr std::array<std::string_view,7> parts{"Clavicle","UpperArm","Forearm","Hand","Thigh","Calf","Foot"};
+ int joints=0;
+ for(size_t i=0;i<bones.size();i++){
+  const auto& bone=rig.bones[i];const std::string_view name=bone.name;const auto side=name.find("_L_")!=name.npos?name.find("_L_"):name.find("_R_");
+  if(bone.parent<0||side==name.npos||std::find(parts.begin(),parts.end(),name.substr(side+3))==parts.end())continue;
+  const btMatrix3x3 now=bones[size_t(bone.parent)].getBasis().transpose()*bones[i].getBasis(),made=rig.bones[size_t(bone.parent)].rest.getBasis().transpose()*bone.rest.getBasis();
+  float same=0;for(int r=0;r<3;r++)same+=now[r].dot(made[r]);
+  if(!(same>1+2*.9986f))return false;                        // more than three degrees apart
+  joints++;
+ }
+ return joints>=8;
+}
+void Instance::handOver(uint64_t owner){if(owner!=sceneOwner)handedAt=sourceTimestamp;sceneOwner=owner;}
+void Instance::submitPresentationPose(std::span<const btTransform> raw,std::span<const btVector3> scales,double timestamp,uint64_t frame){
+ if(!sourceRig||!presentationDriven||raw.size()!=sourceRig->bones.size()||!std::isfinite(timestamp)||(!scales.empty()&&scales.size()!=raw.size()))throw std::runtime_error("Invalid presentation pose");
  if(frame==presentationFrame)return;
+ if(handedAt>=0){
+  if(timestamp>=handedAt&&timestamp-handedAt<HandOver&&presentationBones.size()==raw.size()&&unposed(*sourceRig,raw)&&!unposed(*sourceRig,presentationBones)){heldPoses++;return;}
+  handedAt=-1;
+ }
+ // Each bone's scale (ADR 0376), magnitudes up to 1000; kept only while one differs from 1.
+ {bool scaled=false;for(const auto& s:scales){for(int k=0;k<3;k++)if(!std::isfinite(s[k]))throw std::runtime_error("Invalid presentation scale");scaled=scaled||scaledBone(s);}
+  if(scaled){presentationScales.resize(scales.size());for(size_t i=0;i<scales.size();i++)for(int k=0;k<3;k++)presentationScales[i][k]=std::clamp(std::fabs(scales[i][k]),0.f,1000.f);}
+  else presentationScales.clear();}
  // A clock rewind resets anyway; a window left from the old clock must not outlive it.
  if(sourceTimestamp>=0&&timestamp<sourceTimestamp)teleportMarkUntil=-1;
  if(teleportMarkSeconds>=0){teleportMarkUntil=std::max(teleportMarkUntil,timestamp+teleportMarkSeconds);teleportMarkSeconds=-1;}
  bool marked=timestamp<=teleportMarkUntil;
  auto live=smoothPresentation(raw,timestamp,sourceTimestamp<0?0:std::max(0.,timestamp-sourceTimestamp),marked);
- auto old=sourcePose;auto c=basis();presentationBones.assign(live.begin(),live.end());
- for(size_t i=0;i<live.size();i++){
-  auto& bone=sourceRig->bones[i];auto delta=live[i]*bone.rest.inverse()*rigMeshBind(*sourceRig);
-  auto drive=[&](int index){if(index<0)return;auto position=delta*(toSource(model->bones[index].position)*sourceRig->scale);auto relative=placement.inverse()*btTransform(delta.getBasis(),position*Inch);sourcePose[index]=btTransform(c.transpose()*relative.getBasis()*c,fromSource(relative.getOrigin())/scale);};
-  drive(bone.mmd);for(int alias:bone.aliases)drive(alias);
- }
- bool teleport=sourceTimestamp<0||timestamp<sourceTimestamp||(sourcePose[sourceRig->bones[0].mmd].getOrigin()-old[sourceRig->bones[0].mmd].getOrigin()).length()*sourceRig->scale>128.f;
+ // An ordinary jump compares the pelvis alone. Only a marked cut needs
+ // to detect a change to any bone (including a turn in place).
+ const int root=sourceRig->bones[0].mmd;
+ const auto oldOrigin=sourcePose[root].getOrigin();
+ std::vector<btTransform> old;
+ if(marked)old=sourcePose;
+ presentationBones.assign(live.begin(),live.end());
+ // Her own motion over the pose the game gave (life.hpp): everything after this sees one pose.
+ if(life&&!life->failed())try{life->see(live,timestamp);life->pose(presentationBones);}catch(const std::exception& e){life->fail(e.what());presentationBones.assign(live.begin(),live.end());}
+ drivePose(presentationBones,sourcePose);
+ bool teleport=sourceTimestamp<0||timestamp<sourceTimestamp||(sourcePose[root].getOrigin()-oldOrigin).length()*sourceRig->scale>128.f;
  // Carried whatever this pose jumped by: the jump can arrive a frame or two after
  // the mark, and in pieces (the bones and the entity origin travel separately).
  bool carry=marked&&!teleport&&poseDiffers(old,sourcePose);
@@ -493,8 +597,9 @@ void Instance::submitPresentationPose(std::span<const btTransform> raw,double ti
  if(secondary)secondary->preparePresentationMode();
  if(secondary&&secondary->asynchronous()){
   // The tick runs on a worker while this frame renders; everything it needs travels with the input.
-  Secondary::Input input;input.time=timestamp;input.elapsed=elapsed;input.pose=sourcePose;input.morphs=expandedMorphs();input.manual=shareManual();input.reset=teleport||sourceTeleport;input.carry=carry&&!input.reset;input.resetReason=sourceTeleport&&reason.empty()?"teleport":reason;
+  Secondary::Input input;input.time=timestamp;input.elapsed=elapsed;input.morphs=expandedMorphs();input.manual=shareManual();input.reset=teleport||sourceTeleport;input.carry=carry&&!input.reset;input.resetReason=sourceTeleport&&reason.empty()?"teleport":reason;
   btVector3 lower(1e9f,1e9f,1e9f),upper=-lower;for(auto& bone:presentationBones){lower.setMin(bone.getOrigin());upper.setMax(bone.getOrigin());}if(snapshot){lower.setMin(snapshot->minimum);upper.setMax(snapshot->maximum);}input.boundsMinimum=lower;input.boundsMaximum=upper;
+  input.water=waterPlane(input.waterNormal,input.waterOffset);
   secondary->submitAsync(std::move(input));sourceTeleport=sourceCarry=false;pendingSourceDelta=0;return;
  }
  sourceTeleport=sourceTeleport||teleport;sourceCarry=sourceCarry||carry;pendingSourceDelta+=elapsed;

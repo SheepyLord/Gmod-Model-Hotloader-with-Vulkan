@@ -26,10 +26,11 @@ lua.execute('SERVER=true CLIENT=false mmdhl={}')
 attach(lua)
 # actors.lua's header (the module's capabilities and the rig checks) with the registrations
 # (UnregisterActor to RegisterActor).
-lua.globals().ACTORS = (actors[:actors.index('mmdhl.actorProfiles=')] + actors[actors.index('function mmdhl.UnregisterActor('):actors.index('function mmdhl.RegisterActor(')]
+lua.globals().ACTORS = (actors[:actors.index('mmdhl.actorProfiles=')] + actors[actors.index('local entriesOf='):actors.index('function mmdhl.RegisterActor(')]
                         + definition(lua, actors, 'function mmdhl.RegisterActor('))
 lua.globals().PERSISTENCE = persistence
-lua.globals().RESTORE = definition(lua, sharing, " hook.Add('InitPostEntity','MMDHL.RestorePublishedActors',")
+lua.globals().RESTORE = (sharing[sharing.index(' local KEEP_SAVED'):sharing.index(" -- A saved rig's whole manifest")]+
+                         definition(lua, sharing,' function mmdhl.PruneRigs(')+definition(lua, sharing, " hook.Add('InitPostEntity','MMDHL.RestorePublishedActors',"))
 # The catalog a joining client gets: a local of sharing.lua's server block, run as a global.
 lua.globals().CATALOG = definition(lua, sharing, ' local function catalog(p)').replace('local function', 'function', 1)
 lua.execute(r'''
@@ -44,7 +45,7 @@ function table.Copy(t) if t==nil then return nil end if type(t)~='table' then er
 local encoded,serial={},0
 function encode(t) serial=serial+1 local s='json'..serial encoded[s]=table.Copy(t) return s end
 function decode(s) local t=encoded[s] return t and table.Copy(t) end
-util={TableToJSON=encode,JSONToTable=decode}
+util={TableToJSON=encode,JSONToTable=decode,PrecacheModel=function() end,IsValidModel=function() return true end}
 FILES={} file={Read=function(path) return FILES[path] end,Exists=function(path) return FILES[path]~=nil end}
 HOOKS={} hook={Add=function(e,n,f) HOOKS[e]=HOOKS[e] or {} HOOKS[e][n]=f end,Run=function() end}
 TIMERS={} timer={Simple=function(_,f) TIMERS[#TIMERS+1]=f end}
@@ -101,6 +102,11 @@ CAPS={api=1,rigVersion=3,rigGenerator=31,rigGeneratorMin=30}
 PREPARED={}
 mmdhl.native={GetCapabilities=function() return encode(CAPS) end,PrepareCarrier=function(id,options) PREPARED[#PREPARED+1]=decode(options) return encode(FRESH) end}
 mmdhl.Decode=function(v,err) if v==nil then return nil,err end return decode(v) end
+mmdhl.DecodeRig=mmdhl.Decode
+mmdhl.RememberRig=function(r) mmdhl.rigs[r.key]=r return true end
+mmdhl.LoadRig=function(k) return mmdhl.rigs[k] end
+mmdhl.CompleteRig=function(r) return r end
+mmdhl.BriefRig=function(r) return r end
 mmdhl.actorRegistrations={} mmdhl.rigs={}
 mmdhl.GetRigForModel=function(model) for _,r in ipairs(ALL) do if r.model==model then return table.Copy(r) end end end
 mmdhl.CanUseAsset=function() return true end
@@ -208,6 +214,9 @@ mmdhl.actorRegistrations={} LISTS={NPC={},PlayerOptionsModel={}} PLAYERMODELS={}
 approved={assets={[A]={name='Ganyu'}},rigs={[OLD_NPC.key]={asset=A,role='citizen'},[OLD_PLAYER.key]={asset=A,role='player',arms=OLD_ARMS.key},
  [OLD_ARMS.key]={asset=A,role='arms'},[OLD.key]={asset=A,role='ragdoll'},[OLDER_NPC.key]={asset=A,role='combine'}}}
 MOUNTED={}
+mmdhl.RigBrief=function(key) return decode(FILES['mmd_hotloader/rigs/'..key..'/rig.json']),1 end
+mmdhl.InCache=function(path) return FILES['mmd_hotloader/'..path]~=nil end
+mmdhl.SaveRigIndex=function() end
 assert(load(RESTORE,'sharing'))()
 HOOKS.InitPostEntity['MMDHL.RestorePublishedActors']()
 local npc,playerKey='mmd_'..OLD_NPC.key:sub(1,16),'mmd_'..OLD_PLAYER.key:sub(1,16)
@@ -239,7 +248,8 @@ assert(PLAYERMODELS[key(OLD_PLAYER)]==OLD_PLAYER.model and PLAYERMODELS[key(NEW_
 -- A joining client is sent one entry per character, role and gender: the newest generation.
 net={Start=function() end,WriteString=function() end,Send=function() end,Broadcast=function() end}
 SENT={} mmdhl.SendActorRegistration=function(r,a) SENT[r.key]=a and a.key or true end
-assert(load(CATALOG,'catalog'))() catalog({})
+AT_ONCE=32 retired=function() return false end announce=function() end sendSelection=function() end
+assert(load(CATALOG,'catalog'))() catalog({IsValid=function() return true end})
 assert(SENT[FRESH.key] and SENT[NEW_PLAYER.key]==NEW_ARMS.key and SENT[MALE_NPC.key] and SENT[OLD_COMBINE.key],'the catalog left out a current entry')
 assert(SENT[OLD_NPC.key]==nil and SENT[OLD_PLAYER.key]==nil,'the catalog sent the 2.2 NPC or player model a 2.3.0 one replaces')
 ''')

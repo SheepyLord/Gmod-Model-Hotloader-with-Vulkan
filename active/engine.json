@@ -1,0 +1,143 @@
+{
+  "repository": "https://github.com/ronokopl/delirium-physics-no-game",
+  "commit": "7d291653a478a7730caa2648997ac5417813a2cc",
+  "licence": "GPL-3.0-only",
+  "toolchain": "1.100.1",
+  "paths": [
+    "LICENSE",
+    "crates/delirium",
+    "crates/delirium-data",
+    "crates/delirium-sdk",
+    "crates/delirium-room/src/homer-own.json",
+    "crates/delirium-room/src/taskparams-own.txt",
+    "crates/delirium-room/src/getup.rs",
+    "crates/delirium-room/src/getup-front-kimodo.txt",
+    "crates/delirium-room/src/getup-back-kimodo.txt"
+  ],
+  "unwind": {
+    "folder": "crates/delirium-sdk/src",
+    "from": "extern \"C\" fn",
+    "to": "extern \"C-unwind\" fn",
+    "least": 191
+  },
+  "relay": {
+    "file": "crates/delirium-sdk/src/lib.rs",
+    "from": "    more_step(a, w, dt);\n    a.clock += dt as f64 * 1000.0;",
+    "to": "    more_step(a, w, dt);\n    for line in std::mem::take(&mut a.agent.extras.outbox) {\n        if !line.starts_with(\"#say \") {\n            delirium::learned::send_line(&mut a.agent, &a.build, &w.0, &line);\n        }\n    }\n    a.clock += dt as f64 * 1000.0;"
+  },
+  "zero": {
+    "file": "crates/delirium-sdk/src/lib.rs",
+    "before": "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_keyframe(",
+    "insert": "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_zero_angles(a: *mut NmAgent, get: *mut f32, set: *const f32, n: i32) -> i32 {\n    let a = agent!(a);\n    let Some(count) = a.agent.character().map(|c| c.eff.len()) else { return fail(NM_E_STATE, \"nm_agent_zero_angles: no character\") };\n    let n = (n.max(0) as usize).min(count);\n    let mut zero: Vec<[f32; 3]> = a.agent.character().map(|c| c.eff.iter().map(|e| e.zero).collect()).unwrap_or_default();\n    if !get.is_null() {\n        for (i, z) in zero.iter().take(n).enumerate() {\n            for k in 0..3 {\n                unsafe { *get.add(i * 3 + k) = z[k] };\n            }\n        }\n    }\n    if !set.is_null() && n > 0 {\n        for (i, z) in zero.iter_mut().take(n).enumerate() {\n            for k in 0..3 {\n                let v = unsafe { *set.add(i * 3 + k) };\n                if !v.is_finite() {\n                    return fail(NM_E_ARG, \"nm_agent_zero_angles: an angle that is not a number\");\n                }\n                z[k] = v;\n            }\n        }\n        a.agent.set_zero_angles(&zero);\n    }\n    count as i32\n}\n\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_zero_from_incoming(a: *mut NmAgent, mask: *const c_char) -> i32 {\n    let a = agent!(a);\n    let Some(mask) = (unsafe { text(mask) }).map(|m| m.to_string()) else { return fail(NM_E_ARG, \"nm_agent_zero_from_incoming: no mask\") };\n    let joints = delirium::nmrs::Character::mask(&mask);\n    if joints.is_empty() {\n        return fail(NM_E_ARG, format!(\"nm_agent_zero_from_incoming: no such mask {mask:?}\"));\n    }\n    if a.agent.incoming.is_empty() {\n        return fail(NM_E_STATE, \"nm_agent_zero_from_incoming: no incoming pose\");\n    }\n    let Some(mut zero) = a.agent.character().map(|c| c.eff.iter().map(|e| e.zero).collect::<Vec<_>>()) else {\n        return fail(NM_E_STATE, \"nm_agent_zero_from_incoming: no character\");\n    };\n    // The angles as the engine reads a pose it is given (its activePose), without setting them as the joints' aims.\n    let rows = delirium::nmrs::incoming_rows(&a.agent.doll.links, &a.agent.incoming);\n    let Some(c) = a.agent.character() else { return fail(NM_E_STATE, \"nm_agent_zero_from_incoming: no character\") };\n    let (mut n, len) = (0, zero.len());\n    for j in joints.into_iter().filter(|&j| j < len) {\n        zero[j] = c.incoming_angle(j, &rows);\n        n += 1;\n    }\n    a.agent.set_zero_angles(&zero);\n    n\n}\n\n"
+  },
+  "edits": [
+    {
+      "name": "recentre-at",
+      "why": "The engine's recentring of a joint at the turns a pose gives the parts, the parts left as they are (ADR 0330).",
+      "file": "crates/delirium/src/nm.rs",
+      "count": 1,
+      "from": "    pub fn recentre_joint(&mut self, k: usize) -> bool {\n",
+      "to": "    /// recentre_joint at the turns `f` gives the parts (each part's frame, as frames() has them) instead of the turns\n    /// they are in; the parts are left as they are (the build's edit, ADR 0330).\n    pub fn recentre_joint_at(&mut self, k: usize, f: &[Transform]) -> bool {\n        if f.len() != self.doll.frames().count() {\n            return false;\n        }\n        let rows = crate::nmrs::incoming_rows(&self.doll.links, f);\n        let Some(ch) = self.ch.as_mut() else { return false };\n        let Some(i) = ch.joints.iter().position(|j| j.child == k && j.rigid.is_some()) else { return false };\n        let bend = if ch.joints[i].three { Quat::IDENTITY } else {\n            let (lo, hi) = ch.joints[i].limits[0];\n            crate::nmrs::rotation([ch.incoming_angle(i, &rows)[0].clamp(lo.min(hi), hi.max(lo)), 0.0, 0.0])\n        };\n        let j = &mut ch.joints[i];\n        let jc = j.rigid.as_mut().unwrap();\n        jc.cm = self.doll.centred_cm_at(j.parent, j.child, &jc.pm, bend, f[j.parent].rotation, f[j.child].rotation);\n        j.rage_child = f[j.child].rotation.inverse() * f[j.parent].rotation * j.rage_parent * bend;\n        true\n    }\n\n    pub fn recentre_joint(&mut self, k: usize) -> bool {\n"
+    },
+    {
+      "name": "recentre-at-cm",
+      "why": "The joint frame that recentring needs, at those turns.",
+      "file": "crates/delirium/src/ragdoll.rs",
+      "count": 1,
+      "from": "    pub fn centred_cm(&self, parent: usize, child: usize, pm: &[Vec3; 3], bend: Quat) -> [Vec3; 3] {\n",
+      "to": "    /// centred_cm with the two parts turned as given (world turns, as frames() has them; the build's edit, ADR 0330).\n    pub fn centred_cm_at(&self, parent: usize, child: usize, pm: &[Vec3; 3], bend: Quat, qp: Quat, qc: Quat) -> [Vec3; 3] {\n        let pm = Quat::from_mat3(&Mat3::from_cols(pm[0], pm[1], pm[2]).transpose());\n        let (p, c) = (&self.bodies[parent], &self.bodies[child]);\n        let m = Mat3::from_quat((qc * c.l).inverse() * (qp * p.l) * pm * bend);\n        [m.row(0), m.row(1), m.row(2)]\n    }\n\n    pub fn centred_cm(&self, parent: usize, child: usize, pm: &[Vec3; 3], bend: Quat) -> [Vec3; 3] {\n"
+    },
+    {
+      "name": "elbow-floor",
+      "why": "An agent's elbows aimed no straighter than a floor it is given: the engine's reactions aim an arm they have nothing for straight. (ADR 0330)",
+      "file": "crates/delirium/src/nm.rs",
+      "count": 1,
+      "from": "            for (mask, s, d, og) in &self.hold {\n                for i in crate::nmrs::Character::mask(mask) {\n                    let e = &mut ch.eff[i];\n                    (e.strength, e.damping, e.oppose_gravity) = (e.strength.max(s * s), e.damping.max(2.0 * s * d), e.oppose_gravity.max(*og));\n                }\n            }\n",
+      "to": "            for (mask, s, d, og) in &self.hold {\n                for i in crate::nmrs::Character::mask(mask) {\n                    let e = &mut ch.eff[i];\n                    (e.strength, e.damping, e.oppose_gravity) = (e.strength.max(s * s), e.damping.max(2.0 * s * d), e.oppose_gravity.max(*og));\n                }\n            }\n            // An elbow aimed no straighter than the floor its agent was given (nm_agent_elbow_floor): the behaviours that\n            // have nothing for an arm aim its elbow straight, where a person's rests bent.\n            if let Some(floor) = self.hold.iter().find(|h| h.0 == \"@elbow\").map(|h| h.1) {\n                for &j in crate::nmrs::ELBOW().iter() {\n                    if let Some(e) = ch.eff.get_mut(j) {\n                        e.desired[0] = e.desired[0].max(floor);\n                    }\n                }\n            }\n"
+    },
+    {
+      "name": "elbow-floor-c",
+      "why": "The C interface sets that floor (nm_agent_elbow_floor), and recentres an agent's joints at the pose it is given (nm_agent_recentre_from_incoming), with the engine's own recentring (its playroom's recentre_joints) and zero angles there: a carrier's neck rests bent where the engine's head looks take 0 for level.",
+      "file": "crates/delirium-sdk/src/lib.rs",
+      "count": 1,
+      "from": "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_keyframe(",
+      "to": "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_elbow_floor(a: *mut NmAgent, radians: f32) -> i32 {\n    let a = agent!(a);\n    if !radians.is_finite() {\n        return fail(NM_E_ARG, \"nm_agent_elbow_floor: an angle that is not a number\");\n    }\n    // Kept with the agent's holds under a name no mask has, so that nothing else of the engine sees it.\n    a.agent.hold.retain(|h| h.0 != \"@elbow\");\n    if radians > 0.0 {\n        a.agent.hold.push((\"@elbow\".into(), radians, 0.0, 0.0));\n    }\n    0\n}\n\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_recentre_from_incoming(a: *mut NmAgent, mask: *const c_char) -> i32 {\n    let a = agent!(a);\n    let Some(mask) = (unsafe { text(mask) }).map(|m| m.to_string()) else { return fail(NM_E_ARG, \"nm_agent_recentre_from_incoming: no mask\") };\n    let joints = delirium::nmrs::Character::mask(&mask);\n    if joints.is_empty() {\n        return fail(NM_E_ARG, format!(\"nm_agent_recentre_from_incoming: no such mask {mask:?}\"));\n    }\n    let n = a.agent.doll.frames().count();\n    if a.agent.incoming.len() != n {\n        return fail(NM_E_STATE, \"nm_agent_recentre_from_incoming: no incoming pose\");\n    }\n    let Some(c) = a.agent.character() else { return fail(NM_E_STATE, \"nm_agent_recentre_from_incoming: no character\") };\n    let three: Vec<usize> = joints.into_iter().filter(|&j| c.joints.get(j).is_some_and(|d| d.three)).collect();\n    let children: Vec<usize> = three.iter().map(|&j| c.joints[j].child).collect();\n    // The engine's own recentring (its playroom's recentre_joints), at the turns the incoming pose gives the parts\n    // instead of the ones they are in (recentre_joint_at): the parts are left as they are.\n    let frames = a.agent.incoming.clone();\n    let done = children.into_iter().filter(|&k| a.agent.recentre_joint_at(k, &frames)).count();\n    // A three-axis joint's angles at the pose it is recentred at are 0, and so is its zero pose then.\n    let mut zero: Vec<[f32; 3]> = a.agent.character().map(|c| c.eff.iter().map(|e| e.zero).collect()).unwrap_or_default();\n    for j in three {\n        if let Some(z) = zero.get_mut(j) {\n            *z = [0.0; 3];\n        }\n    }\n    a.agent.set_zero_angles(&zero);\n    done as i32\n}\n\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_keyframe("
+    },
+    {
+      "name": "shot-look",
+      "why": "A shot's reaction knows the attacker the agent was given (nm_agent_set_attacker) and looks there between looks at the wound, as the engine's own shot task does; through the C interface it knew only the wound.",
+      "file": "crates/delirium-sdk/src/lib.rs",
+      "count": 3,
+      "from": "let hit = nm::Hit { health, ..nm::Hit::ragdoll(&a.agent) };",
+      "to": "let hit = nm::Hit { health, attacker_head: a.more.attacker.as_ref().map(|x| x.0[3]), ..nm::Hit::ragdoll(&a.agent) };"
+    },
+    {
+      "name": "host-contact-mask",
+      "why": "The host owns contacts between its selected parts. Keep that choice per agent, including while a balance or a shot changes the active pairs.",
+      "file": "crates/delirium/src/nm.rs",
+      "count": 1,
+      "from": "    pub apart: Vec<(usize, usize)>,",
+      "to": "    pub apart: Vec<(usize, usize)>,\n    external_self_parts: u32,\n    leg_self_collision: bool,"
+    },
+    {
+      "name": "host-contact-default",
+      "why": "Fresh and unhosted characters use all of their ordinary self contacts.",
+      "file": "crates/delirium/src/nm.rs",
+      "count": 1,
+      "from": ".sqrt(), apart, most: build.parts.first()",
+      "to": ".sqrt(), apart, external_self_parts: 0, leg_self_collision: true, most: build.parts.first()"
+    },
+    {
+      "name": "host-contact-step",
+      "why": "The host owns contacts between its selected parts. Keep that choice per agent, including while a balance or a shot changes the active pairs.",
+      "file": "crates/delirium/src/nm.rs",
+      "count": 1,
+      "from": "        if let Some(pairs) = crate::nmrs::SELF[build.nm].get().filter(|_| build.parts.len() == delirium_data::nm_asset::PARTS.len()) {\n            let legs = self.balance.as_ref().and_then(|b| b.dbm.as_ref()).is_some_and(|d| d.held);\n            let hands = self.nm_fl.hands_off;\n            let on = |p: &(usize, usize)| pair_on(*p, legs, hands) && !self.apart.contains(p) && !self.apart.contains(&(p.1, p.0));\n            if self.doll.pairs.len() != pairs.iter().filter(|p| on(p)).count() {\n                self.doll.pairs = game_pairs(pairs.iter().copied().filter(on));\n            }\n        }\n",
+      "to": "        self.refresh_self_pairs(build, false);\n"
+    },
+    {
+      "name": "host-contact-policy",
+      "why": "The host owns contacts between its selected parts. Keep that choice per agent, including while a balance or a shot changes the active pairs.",
+      "file": "crates/delirium/src/nm.rs",
+      "count": 1,
+      "from": "    pub fn limp_rage(&self) -> Vec<crate::ragdoll::Rigid> {",
+      "to": "    pub fn external_self_parts(&mut self, build: &Build, mask: u32) -> usize {\n        if self.external_self_parts != mask {\n            self.external_self_parts = mask;\n            self.refresh_self_pairs(build, true);\n        }\n        self.doll.pairs.len()\n    }\n\n    pub fn set_leg_self_collision(&mut self, build: &Build, enabled: bool) -> usize {\n        if self.leg_self_collision != enabled {\n            self.leg_self_collision = enabled;\n            self.refresh_self_pairs(build, true);\n        }\n        self.doll.pairs.len()\n    }\n\n    fn refresh_self_pairs(&mut self, build: &Build, force: bool) {\n        if let Some(pairs) = crate::nmrs::SELF[build.nm].get().filter(|_| build.parts.len() == delirium_data::nm_asset::PARTS.len()) {\n            let legs = self.balance.as_ref().and_then(|b| b.dbm.as_ref()).is_some_and(|d| d.held);\n            let hands = self.nm_fl.hands_off;\n            let mask = self.external_self_parts;\n            let on = |p: &(usize, usize)| {\n                let hosted = mask & (1u32 << p.0) != 0 && mask & (1u32 << p.1) != 0;\n                let leg = (1..=6).contains(&p.0) || (1..=6).contains(&p.1);\n                !hosted && (self.leg_self_collision || !leg) && pair_on(*p, legs, hands) && !self.apart.contains(p) && !self.apart.contains(&(p.1, p.0))\n            };\n            if force || self.doll.pairs.len() != pairs.iter().filter(|p| on(p)).count() {\n                self.doll.pairs = game_pairs(pairs.iter().copied().filter(on));\n            }\n        }\n    }\n\n    pub fn limp_rage(&self) -> Vec<crate::ragdoll::Rigid> {"
+    },
+    {
+      "name": "host-contact-sdk",
+      "why": "Let the host hand a set of self-contact parts to its own solver and restore the current engine pairs on release.",
+      "file": "crates/delirium-sdk/src/lib.rs",
+      "count": 1,
+      "from": "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_set_mode(",
+      "to": "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_external_self_parts(a: *mut NmAgent, mask: u32) -> i32 {\n    let a = agent!(a);\n    a.agent.external_self_parts(&a.build, mask) as i32\n}\n\n#[unsafe(no_mangle)]\npub unsafe extern \"C-unwind\" fn nm_agent_leg_self_collision(a: *mut NmAgent, enabled: i32) -> i32 {\n    let a = agent!(a);\n    a.agent.set_leg_self_collision(&a.build, enabled != 0) as i32\n}\n\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn nm_agent_set_mode("
+    }
+  ],
+  "getup": {
+    "file": "crates/delirium-room/src/getup.rs",
+    "out": "getup_own.rs",
+    "clips_from": "// MODIFIED (not in the original): stand-in clips for running with NO game",
+    "clips_to": "impl Clips {",
+    "keys_from": "        let z = Key::default();",
+    "keys_to": "        // a recorded get-up where there is one",
+    "methods": [
+      "pose",
+      "place",
+      "start",
+      "end"
+    ]
+  },
+  "linux": {
+    "cargo": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+    },
+    "rust-std": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+    },
+    "rustc": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+    }
+  }
+}

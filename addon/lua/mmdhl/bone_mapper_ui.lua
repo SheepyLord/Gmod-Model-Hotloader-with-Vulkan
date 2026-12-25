@@ -213,7 +213,7 @@ end
 function BM.OpenFit(id,reason,name)
  if not BM.Available('fit') then updateNeeded() return false end
  if BM.BringToFront() then return false end
- local entry=mmdhl.library.entries[id]
+ local entry=mmdhl.library.Row(id)
  local state={mode='fit',reason=reason or 'edit',loading=true,asset=id,name=name or (entry and entry.name) or id:sub(1,12),bones={},issues={},slots={},eyes={L={bone=-1},R={bone=-1}},history={},cursor=0}
  local window=BM.ShowWindow(state,{})
  local ok,err=native.RequestAsset(id)
@@ -233,7 +233,7 @@ end
 -- The cached model, the fitter's choice and the server's pins become the window's state.
 function BM.FitLoaded(window,state,info,pins,hasCollision)
  local id,reason=state.asset,state.reason
- local entry=mmdhl.library.entries[id]
+ local entry=mmdhl.library.Row(id)
  if not pins then window:LoadFailed(L'bonemap.save_timeout') return end
  local inspect,ie=mmdhl.Decode(native.InspectBoneMap(id,util.TableToJSON({include={'skeleton'}})))
  local proposal,pe=mmdhl.Decode(native.GetBoneMapProposal(id,'{}'))
@@ -284,7 +284,7 @@ function BM.CheckRescue(id,name,info,failed)
   if not missing then if failed then failed() end return end
   if #missing==0 then setFit(id,{ok=true}) return end
   if not looksHumanoid(loaded or info) then return end
-  local entry=mmdhl.library.entries[id]
+  local entry=mmdhl.library.Row(id)
   flag(id,name or (entry and entry.name) or (loaded and loaded.name) or id:sub(1,12),missing)
  end)
  return true

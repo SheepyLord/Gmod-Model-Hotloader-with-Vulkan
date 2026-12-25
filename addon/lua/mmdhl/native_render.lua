@@ -35,6 +35,20 @@ if native.SetGpuSkinning then
  native.SetGpuSkinning(gpuSkinning:GetBool())
  cvars.AddChangeCallback('mmdhl_gpu_skinning',function(_,_,value) native.SetGpuSkinning(tonumber(value)~=0) native.PruneRenderCache(true) end,'MMDHL.GpuSkinning')
 end
+-- Under RTX Remix the thread that draws skins a character's vertices straight into its
+-- vertex buffers, only those that are drawn, and parts that look alike (one texture, one
+-- material state, one colour) are one draw. Not saved: switches to compare with the way
+-- before, which deformed every vertex first and drew each part alone, in one session.
+if native.SetStreamedSkinning then
+ local streamed=CreateClientConVar('mmdhl_streamed_skinning','1',false,false,'RTX: skin character models where they are drawn; 0 deforms every vertex for a snapshot first',0,1)
+ native.SetStreamedSkinning(streamed:GetBool())
+ cvars.AddChangeCallback('mmdhl_streamed_skinning',function(_,_,value) native.SetStreamedSkinning(tonumber(value)~=0) end,'MMDHL.StreamedSkinning')
+end
+if native.SetMergedParts then
+ local merged=CreateClientConVar('mmdhl_merged_parts','1',false,false,'RTX: draw character model parts with the same texture and material state as one; 0 draws each alone',0,1)
+ native.SetMergedParts(merged:GetBool())
+ cvars.AddChangeCallback('mmdhl_merged_parts',function(_,_,value) native.SetMergedParts(tonumber(value)~=0) end,'MMDHL.MergedParts')
+end
 -- Soft alpha: MMD blends every material, so texture alpha between clear and opaque
 -- shows partly see-through there (a sheer ribbon's fill, a tulle hem, lenses, blush),
 -- while the parts' 0.5 alpha test removes it or draws it opaque. Native builds that
@@ -47,8 +61,8 @@ if native.SetSoftAlpha then
  cvars.AddChangeCallback('mmdhl_soft_alpha',function(_,_,value) native.SetSoftAlpha(tonumber(value)~=0) end,'MMDHL.SoftAlpha')
 end
 local directions={Vector(1,0,0),Vector(-1,0,0),Vector(0,1,0),Vector(0,-1,0),Vector(0,0,1),Vector(0,0,-1)}
-if mmdhl.sourceTextureVersion~=10 then
- mmdhl.sourceMaterials={} mmdhl.sourceBlendMaterials={} mmdhl.depthMaterials={} mmdhl.shadowMaterials={} mmdhl.softMaterials={} mmdhl.sourceTextureVersion=10
+if mmdhl.sourceTextureVersion~=11 then
+ mmdhl.sourceMaterials={} mmdhl.sourceBlendMaterials={} mmdhl.depthMaterials={} mmdhl.shadowMaterials={} mmdhl.softMaterials={} mmdhl.sourceTextureVersion=11
 end
 mmdhl.sourceMaterials=mmdhl.sourceMaterials or {}
 mmdhl.sourceBlendMaterials=mmdhl.sourceBlendMaterials or {}
@@ -72,7 +86,8 @@ local function baseTexture(mat)
  local texture=mat:GetTexture('$basetexture')
  return texture and (not texture.IsError or not texture:IsError()) and texture or nil
 end
-local function materials(id,info,depth,blended)
+-- rest (optional) is called after each material made; it may let a frame pass.
+local function materials(id,info,depth,blended,rest)
  local cache=depth and mmdhl.depthMaterials or blended and mmdhl.sourceBlendMaterials or mmdhl.sourceMaterials
  if cache[id] then return cache[id] end
  local kind=depth and 'depth' or blended and 'blend' or 'color'
@@ -85,7 +100,7 @@ local function materials(id,info,depth,blended)
   if not source then return deferMaterial(kind,id,err) end
  else
   local archive='mmd_hotloader/assets/'..id..'/materials-v5.gma'
-  if file.Exists(archive,'DATA') then
+  if mmdhl.InCache('assets/'..id..'/materials-v5.gma') then
    local ok,err=mmdhl.MountPackage('data/'..archive)
    if not ok then return deferMaterial(kind,id,err or L('render.error.missing_material',{path=archive})) end
   end
@@ -113,8 +128,9 @@ local function materials(id,info,depth,blended)
    ['$alphatestreference']='.5',['$allowalphatocoverage']='1'})
   mat:SetTexture('$basetexture',texture)
   result[i]=mat
+  if rest then rest() end
  end end
- materialRetries[kind][id]=nil cache[id]=result return result
+ materialRetries[kind][id]=nil cache[id]=cache[id] or result return cache[id]
 end
 local function softCount(p) return tonumber(p.softTriangles) or 0 end
 -- The worker's VMT recipe (assets.cpp prepareSourceMaterials) without its alpha
@@ -132,7 +148,7 @@ end
 -- at 247/255 (the native soft rule's opaque level) without alpha-to-coverage, which
 -- draws the texels the blend must not cover again. nil when the asset has none or comes
 -- from a native build that does not classify them.
-local function softMaterials(id,info)
+local function softMaterials(id,info,rest)
  local cache=mmdhl.softMaterials
  if cache[id]~=nil then return cache[id] or nil end
  local any=false for _,p in ipairs(info.materials) do any=any or softCount(p)>0 end
@@ -156,9 +172,18 @@ local function softMaterials(id,info)
     core:SetTexture('$basetexture',texture)
     names.core[i]='!'..core:GetName()
    end
+   if rest then rest() end
   end
  end
- materialRetries.soft[id]=nil cache[id]=names return names
+ materialRetries.soft[id]=nil cache[id]=cache[id] or names return cache[id]
+end
+-- The materials a character's first draw makes, made before it stands there: 8 ms for ten soft parts, and outside RTX Remix
+-- a copy of every part for the depth passes. The first draw finds them under the same names.
+function mmdhl.ReadyMaterials(id,info,rest)
+ if not materials(id,info,false) then return end
+ rest()
+ if not mmdhl.UsesRemixPreview() then materials(id,info,true,nil,rest) end
+ softMaterials(id,info,rest)
 end
 local function ready(ent)
  local id=mmdhl.GetAsset(ent)
@@ -190,7 +215,11 @@ function mmdhl.LightingOrigin(ent)
 end
 local remixPreview
 function mmdhl.UsesRemixPreview()
- if remixPreview==nil then remixPreview=mmdhl.Decode(native.RenderStats()).fixedFunctionRemix==true end
+ if remixPreview==nil then
+  -- RenderStats alone can report the default before the native renderer resolves its shader DLL.
+  if native.CheckRenderer then native.CheckRenderer() end
+  remixPreview=mmdhl.Decode(native.RenderStats()).fixedFunctionRemix==true
+ end
  return remixPreview
 end
 local previewMaterials={}
@@ -275,12 +304,16 @@ local function draw(ent,translucent,depth)
  local firstPerson=mmdhl.FirstPersonView and mmdhl.FirstPersonView(ent,depth)
  if firstPerson==false then return end
  local started=SysTime() local id,info=ready(ent) if not info then return end
- local instance=mmdhl.GetInstance(ent) local center=mmdhl.LightingOrigin(ent)
+ local instance=mmdhl.GetInstance(ent)
  -- The native module keeps the per-part material names; register them once per asset.
  if ent.MMDNamesSent~=id or ent.MMDNamesVersion~=mmdhl.sourceTextureVersion then
   if SysTime()<(ent.MMDNamesRetry or 0) then return end
   local color,err=materials(id,info,false) if not color then mmdhl.renderError=err return end
-  local depthMats,depthError=materials(id,info,true)
+  -- Remix's fixed-function shader family has no DepthWrite. Its ray tracer uses the color
+  -- geometry for occlusion/shadows, so keep valid public names in the unused depth slots.
+  local remix=mmdhl.UsesRemixPreview()
+  local depthMats,depthError
+  if remix then depthMats=color else depthMats,depthError=materials(id,info,true) end
   if not depthMats then mmdhl.renderError=depthError if depth then return end end
   -- Soft-alpha copies are optional: an asset without soft triangles (or an older
   -- native build) has none, and pending ones only delay the complete registration.
@@ -291,27 +324,44 @@ local function draw(ent,translucent,depth)
   -- and are never drawn. Only a complete registration earns MMDNamesSent.
   if complete or ent.MMDColorNamesSent~=id or ent.MMDNamesVersion~=mmdhl.sourceTextureVersion then
    local names={color={},depth={},soft=soft and soft.soft,core=soft and soft.core}
-   for i in ipairs(color) do names.color[i]=info.materials[i].path names.depth[i]=depthMats and '!'..depthMats[i]:GetName() or '' end
+   for i in ipairs(color) do
+    names.color[i]=info.materials[i].path
+    names.depth[i]=remix and info.materials[i].path or depthMats and '!'..depthMats[i]:GetName() or ''
+   end
    local ok,err=native.SetInstanceMaterials(instance,util.TableToJSON(names))
    if not ok then ent.MMDNamesRetry=SysTime()+.25 mmdhl.renderError=err return end
    ent.MMDNamesRetry=nil ent.MMDColorNamesSent=id ent.MMDNamesVersion=mmdhl.sourceTextureVersion
    ent.MMDNamesSent=complete and id or nil ent.MMDSoftNamesSent=soft and id or nil
   end
  end
+ -- Another addon's copy of a player model wears that player's colour and materials.
+ local look=IsValid(ent.MMDHLCopyOf) and ent.MMDHLCopyOf or ent
+ local frame=FrameNumber() local revision=look.MMDHLMaterialRevision or 0
+ local refresh=frame>=(ent.MMDOverrideNext or 0) or ent.MMDOverrideRevision~=revision
+ -- On Remix soft triangles are drawn in the opaque pass. An empty translucent
+ -- pass needs neither lighting nor a flashlight callback. A pending material
+ -- poll can still discover an override, even if this pass came first.
+ local softPass=ent.MMDSoftNamesSent==id and softAlpha:GetBool() and not mmdhl.UsesRemixPreview()
+ if translucent and not depth and not refresh and not ent.MMDOverrideJson and not softPass then return false end
  if not depth then
+  local center=mmdhl.LightingOrigin(ent)
   render.SuppressEngineLighting(false) render.SetLightingOrigin(center)
   local ok,err=native.SetupSourceLighting(center) if not ok then mmdhl.renderError=err return end
  end
- -- Another addon's copy of a player model wears that player's colour and materials.
- local look=IsValid(ent.MMDHLCopyOf) and ent.MMDHLCopyOf or ent
  local color=look:GetColor() local r,g,b=render.GetColorModulation() local blend=render.GetBlend()
  render.SetColorModulation(color.r/255,color.g/255,color.b/255) render.SetBlend(color.a/255)
  -- Material overrides are gathered once per frame; the native loop applies them per pass.
  -- Re-read every few frames (staggered with the visibility sync) or right after a local edit.
- local frame=FrameNumber() local revision=look.MMDHLMaterialRevision or 0
- if frame>=(ent.MMDOverrideNext or 0) or ent.MMDOverrideRevision~=revision then
+ if refresh then
   ent.MMDOverrideNext=frame+8+(ent.MMDOverrideNext and 0 or ent:EntIndex()%8) ent.MMDOverrideRevision=revision ent.MMDOverrideFrame=frame local overrides local base=look:GetMaterial()
-  for i=1,#info.materials do local override=look:GetSubMaterial(i-1) if override=='' then override=base end if override~='' then overrides=overrides or {} overrides[tostring(i-1)]=override end end
+  local parts,read
+  if mmdhl.SubMaterialReader then parts,read=mmdhl.SubMaterialReader(look) end
+  for i=1,#info.materials do
+   local override
+   if parts then override=read(look,i-1,parts[i]) else override=look:GetSubMaterial(i-1) end
+   if override=='' then override=base end
+   if override~='' then overrides=overrides or {} overrides[tostring(i-1)]=override end
+  end
   ent.MMDOverrideJson=overrides and util.TableToJSON(overrides) or nil
  end
  -- The first-person camera can sit inside a collar/cape weighted to the torso.
@@ -326,7 +376,6 @@ local function draw(ent,translucent,depth)
  -- Default parts draw in the opaque pass; the translucent pass has work for override materials
  -- and, outside RTX Remix (which draws them in the opaque pass), for soft triangles.
  -- 'mask': the first-person mask alone, for a body whose own addon sets the clip planes.
- local softPass=ent.MMDSoftNamesSent==id and softAlpha:GetBool() and not mmdhl.UsesRemixPreview()
  if not (translucent and not depth and not ent.MMDOverrideJson and not softPass) then
   local _,err=native.DrawInstance(instance,translucent,depth,ent.MMDOverrideJson,Vector(color.r/255,color.g/255,color.b/255),color.a/255,firstPerson==true or firstPerson=='mask')
   if err then mmdhl.renderError=err end
@@ -341,13 +390,27 @@ end
 function mmdhl.DrawCarrier(ent,translucent,flags)
  if not mmdhl.IsMMD(ent) or mmdhl.GetInstance(ent)<1 then return end
  local depth=bit.band(flags or 0,STUDIO_SHADOWDEPTHTEXTURE or 1073741824)~=0 or bit.band(flags or 0,STUDIO_SSAODEPTHTEXTURE or 536870912)~=0
- draw(ent,translucent,depth)
- if not depth then render.RenderFlashlights(function() draw(ent,translucent,false) end) end
+ if depth and mmdhl.UsesRemixPreview() then return end
+ local pass=draw(ent,translucent,depth)
+ if not depth and pass~=false then render.RenderFlashlights(function() draw(ent,translucent,false) end) end
 end
 local visual={Type='anim',Base='base_anim',RenderGroup=RENDERGROUP_BOTH}
+local VisualModel='models/hunter/blocks/cube025x025x025.mdl'
 function visual:Initialize()
- self:SetModel('models/hunter/blocks/cube025x025x025.mdl') self:SetSolid(SOLID_NONE) self:DrawShadow(true)
+ self:SetModel(VisualModel) self:SetSolid(SOLID_NONE) self:DrawShadow(true)
 end
+-- What only the first character of a map costs: this model, 50 to 75 ms in one frame, for it waits for the renderer, and
+-- the game's animations every carrier includes, 35 to 55 ms, on the server too, which shares them in a hosted game.
+-- With characters in the library they come while the map loads.
+function mmdhl.ReadyFirstCharacter()
+ local list=mmdhl.library and mmdhl.library.Rows and mmdhl.library.Rows() if not list or not next(list) then return end
+ local paths={VisualModel}
+ for _,gender in ipairs({'female','male'}) do for _,part in ipairs({'shared','ss','gestures','postures'}) do paths[#paths+1]='models/humans/'..gender..'_'..part..'.mdl' end end
+ for _,path in ipairs(paths) do
+  local model=file.Exists(path,'GAME') and ClientsideModel(path) if IsValid(model) then model:SetNoDraw(true) model:Remove() end
+ end
+end
+hook.Add('InitPostEntity','MMDHL.FirstCharacter',mmdhl.ReadyFirstCharacter)
 function visual:Draw(flags) mmdhl.DrawCarrier(self.MMDOwner,false,flags) end
 function visual:DrawTranslucent(flags) mmdhl.DrawCarrier(self.MMDOwner,true,flags) end
 scripted_ents.Register(visual,'mmdhl_native_visual')
@@ -355,6 +418,7 @@ hook.Remove('PostDrawOpaqueRenderables','MMDHL.NativeDraw')
 hook.Remove('PostDrawTranslucentRenderables','MMDHL.NativeDraw')
 hook.Remove('PreRender','MMDHL.NativeVisuals')
 hook.Remove('Think','MMDHL.NativeVisuals')
+local sourceShadows
 function mmdhl.UpdateNativeVisuals(create)
  mmdhl.renderError=nil local count=0
  for _,ent in ipairs(mmdhl.Entities()) do
@@ -375,6 +439,13 @@ function mmdhl.UpdateNativeVisuals(create)
   end
   if not create then continue end
   local id,info=ready(ent)
+  -- Remix traces shadows against the colour geometry. With the game's own
+  -- shadows explicitly off, avoid building a ShadowBuild material per cutout.
+  -- Read the live switch until first use. Keep existing registrations current.
+  if ent.MMDShadowAlpha==nil then
+   sourceShadows=sourceShadows or GetConVar('r_shadows')
+   if sourceShadows and sourceShadows:GetBool()==false and mmdhl.UsesRemixPreview() then continue end
+  end
   local firstPerson=mmdhl.IsLocalFirstPerson and mmdhl.IsLocalFirstPerson(ent)
   local alpha=(ent:GetNoDraw() or not ent.MMDPresentationFrame or firstPerson) and 0 or ent:GetColor().a/255
   if info and (ent.MMDShadowAlpha~=alpha or ent.MMDShadowVersion~=mmdhl.sourceTextureVersion) and SysTime()>=(ent.MMDShadowRetry or 0) then
@@ -436,6 +507,24 @@ local function poseInterval(ent,eye,tanHalf,mode)
  if size>=.35 then return 0 elseif size>=.15 then return 1/30 else return 1/20 end
 end
 mmdhl.PoseInterval=poseInterval
+-- Whether this frame has nothing for the natives to pose, deform, bound or draw (ADR 0273): no model in the entity
+-- list, no instance of one, no preview (the library's, an editor's), no legacy entity and no reader of the frame
+-- profile, for IdleGrace seconds. The frame step and the render-cache sweep each queued a call for Source's render
+-- thread every frame; the grace lets them release what the last character used. The frame-time average of the
+-- update-rate LOD keeps running, so a character spawned later starts from the value it had before.
+local IdleGrace=2
+local activeAt=-math.huge
+function mmdhl.NativeIdle()
+ local now=RealTime()
+ if #mmdhl.Entities()>0 or (mmdhl.HasClientInstances and mmdhl.HasClientInstances()) or (mmdhl.editorPreviews and next(mmdhl.editorPreviews)~=nil)
+  or IsValid(mmdhl.previewOwner) or (mmdhl.HasLegacyRagdolls and mmdhl.HasLegacyRagdolls()) or (mmdhl.WantFrameProfile and mmdhl.WantFrameProfile()) then
+  activeAt=now return false
+ end
+ if now-activeAt<IdleGrace then return false end
+ if updateLod:GetInt()>0 then smoothFrame=smoothFrame+(math.Clamp(RealFrameTime(),1/300,1/10)-smoothFrame)*.1 end
+ mmdhl.poseSkipped=0 mmdhl.poseCaptureMs=0 mmdhl.deformMs=0
+ return true
+end
 -- The main view's origin and FOV as rendered (after CalcView overrides such as
 -- third-person cameras); EyePos() in PreRender still reports the player's eye.
 hook.Add('RenderScene','MMDHL.UpdateLodView',function(origin,angles,fov) mmdhl.viewOrigin=origin mmdhl.viewFov=fov end)
@@ -463,21 +552,37 @@ local function gatherBones(ent,palette)
  end
 end
 mmdhl.GatherCopyBones=gatherBones
+-- Not saved: a switch to compare the two paths in one session (performance round 2), like round 1's switches.
+local nativeBoneCapture=CreateClientConVar('mmdhl_native_bone_capture','1',false,false,'Read a carrier bone palette in one native call',0,1)
+local function captureCarrier(ent,rig,frame)
+ local index=ent:EntIndex()
+ if index<=0 or ent.MMDHLCopyOf~=nil or ent:GetClass()=='mmdhl_ragdoll' or
+    ent.GetBoneMatrix~=mmdhl.CarrierBoneMatrixMethod or ent:GetBoneCount()~=#rig.bones then return end
+ local palette=ent.MMDHLCaptureMatrices
+ if not palette or #palette~=#rig.bones then
+  palette={}
+  for i=1,#rig.bones do palette[i]=Matrix() end
+  ent.MMDHLCaptureMatrices=palette
+ end
+ if native.CapturePresentationBones(mmdhl.GetInstance(ent),index,palette,CurTime(),frame) then return palette end
+end
 -- Source's client bone palette is the single pose used by tools and visible skin.
 function mmdhl.PrepareNativePresentation()
  if mmdhl.UpdateRemoteScene then mmdhl.UpdateRemoteScene() end
  local started=SysTime() local frame=FrameNumber() local count=0
  local mode=updateLod:GetInt() local lod=mode>0 local eye,tanHalf
- if lod then
-  smoothFrame=smoothFrame+(math.Clamp(RealFrameTime(),1/300,1/10)-smoothFrame)*.1
+ if lod then smoothFrame=smoothFrame+(math.Clamp(RealFrameTime(),1/300,1/10)-smoothFrame)*.1 end
+ if lod or native.LifeView then
   local ply=LocalPlayer() local fov=mmdhl.viewFov or (IsValid(ply) and ply:GetFOV()) or 75
   -- Source's FOV is horizontal at 4:3; the vertical half-angle tangent is 3/4 of it.
   eye=mmdhl.viewOrigin or EyePos() tanHalf=math.tan(math.rad(math.Clamp(fov,1,179)*.5))*.75
  end
  mmdhl.poseSkipped=0
  local matrices=native.SubmitPresentationMatrixBatch~=nil local batch=mmdhl.presentationBatch or {} mmdhl.presentationBatch=batch
+ local bulk=matrices and native.CapturePresentationBones and nativeBoneCapture:GetBool()
  for _,ent in ipairs(mmdhl.Entities()) do
-  if not mmdhl.IsMMD(ent) or ent.MMDPresentationFrame==frame or ent.MMDPresentationStopped then continue end
+  -- Out of the player's sight (MMDHLAwaySince, carrier.lua) nothing is posed: its world waits until it is back.
+  if not mmdhl.IsMMD(ent) or ent.MMDPresentationFrame==frame or ent.MMDPresentationStopped or ent.MMDHLAwaySince then continue end
   if lod then
    local every=math.max(1,math.floor(poseInterval(ent,eye,tanHalf,mode)/smoothFrame+.5))
    -- Each model updates on its own phase of the interval (by entity index); a rate
@@ -485,7 +590,11 @@ function mmdhl.PrepareNativePresentation()
    if every>1 and (frame+ent:EntIndex())%every~=0 and frame-(ent.MMDHLPoseFrame or -math.huge)<every*2 then mmdhl.poseSkipped=mmdhl.poseSkipped+1 continue end
   end
   if (ent.MMDPresentationCheckAt or 0)<RealTime() then
-   ent.MMDPresentationCheckAt=RealTime()+1 local d=mmdhl.GetDiagnostics(ent,false)
+   ent.MMDPresentationCheckAt=RealTime()+1
+   -- Only collect the physics report on a fault. Older natives and a failed probe
+   -- still take the original diagnostics path.
+   local instance=mmdhl.GetInstance(ent) local d
+   if instance>0 and (not native.HasSourceError or native.HasSourceError(instance)~=false) then d=mmdhl.GetDiagnostics(ent,false) end
    if d and d.sourceError and d.sourceError~='' then
     ent.MMDPresentationStopped=d.sourceError mmdhl.renderError=d.sourceError
     file.CreateDir('mmd_hotloader/failures') file.Write('mmd_hotloader/failures/'..os.time()..'-presentation-'..ent:EntIndex()..'.json',util.TableToJSON({error=d.sourceError,diagnostics=d,rig=mmdhl.GetRig(ent),engine=VERSIONSTR,map=game.GetMap()},true))
@@ -494,23 +603,39 @@ function mmdhl.PrepareNativePresentation()
   end
   local rig=mmdhl.GetRig(ent) if not rig then continue end
   if mmdhl.GetInstance(ent)<1 then continue end
-  mmdhl.SyncMaterialState(ent,mmdhl.GetInstance(ent))
+  mmdhl.SyncMaterialState(ent,mmdhl.GetInstance(ent),bulk)
   if mmdhl.SyncActorMorphs then mmdhl.SyncActorMorphs(ent) end
   ent:InvalidateBoneCache() ent:SetupBones()
   -- The bone-to-world matrices go to the module as they are (palette[bone+1]).
-  ent.MMDRenderPose=ent.MMDRenderPose or {} local palette=ent.MMDRenderPose local valid=true
-  local copy=ent.MMDHLCopyOf~=nil
-  for i=0,#rig.bones-1 do local matrix=ent:GetBoneMatrix(i) if not matrix then valid=false break end palette[i+1]=copy and saneMatrix(matrix,ent) or matrix end
-  if copy and valid then gatherBones(ent,palette) end
+  local palette=bulk and captureCarrier(ent,rig,frame)
+  local captured=not not palette
+  local valid=true
+  if captured then
+   ent.MMDRenderPose=palette
+  else
+   palette=ent.MMDRenderPose
+   if not palette or palette==ent.MMDHLCaptureMatrices then palette={} end
+   ent.MMDRenderPose=palette
+   local copy=ent.MMDHLCopyOf~=nil
+   for i=0,#rig.bones-1 do local matrix=ent:GetBoneMatrix(i) if not matrix then valid=false break end palette[i+1]=copy and saneMatrix(matrix,ent) or matrix end
+   if copy and valid then gatherBones(ent,palette) end
+  end
   if valid then
    if mmdhl.UpdatePhysicsLOD then mmdhl.UpdatePhysicsLOD(ent,palette) end
+   if mmdhl.UpdateSecondaryWater then mmdhl.UpdateSecondaryWater(ent,palette) end
    local entry=ent.MMDHLBatchEntry or {} ent.MMDHLBatchEntry=entry entry[1]=mmdhl.GetInstance(ent)
-   if matrices then entry[2]=palette else local legacy={} for i,m in ipairs(palette) do legacy[i*2-1]=m:GetTranslation() legacy[i*2]=m:GetAngles() end entry[2]=legacy end
+   if matrices then entry[2]=captured or palette else local legacy={} for i,m in ipairs(palette) do legacy[i*2-1]=m:GetTranslation() legacy[i*2]=m:GetAngles() end entry[2]=legacy end
    count=count+1 batch[count]=entry ent.MMDPresentationFrame=frame
    ent.MMDHLPoseFrame=frame
   end
  end
  for k=count+1,#batch do batch[k]=nil end
+ -- Where the player looks from: who looks at the player looks there, and what is far off does less (life.hpp).
+ if count>0 and native.LifeView then
+  local ply=LocalPlayer()
+  -- The last: how many of the picture's pixels a unit covers at a distance of one.
+  native.LifeView(eye,IsValid(ply) and ply:EntIndex() or -1,ScrH()*.5/tanHalf)
+ end
  if count>0 then local ok,err=(matrices and native.SubmitPresentationMatrixBatch or native.SubmitPresentationBatch)(batch,CurTime(),frame) if not ok then mmdhl.renderError=err end end
  mmdhl.poseCaptureMs=(SysTime()-started)*1000
 end

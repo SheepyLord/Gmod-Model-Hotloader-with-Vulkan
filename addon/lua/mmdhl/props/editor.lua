@@ -32,7 +32,7 @@ function P.OpenEditor(id)
  local header=frame:Add('DPanel') header:Dock(TOP) header:SetTall(s(38)) header:SetPaintBackground(false)
  local close=UI.button(header,L'common.close',function() frame:Close() end,s(32),f.Body) close:Dock(RIGHT) close:SetWide(s(90))
  local title=UI.label(header,L('props.editor.title',{name=parent.name}),f.Title,s(36)) title:Dock(FILL)
- if mmdhl.names then mmdhl.names.Bind(title,function(p) p:SetText(L('props.editor.title',{name=(mmdhl.names.EntryName('static',parent))})) end) end
+ if mmdhl.names then mmdhl.names.Bind(title,function(p) p:SetText(L('props.editor.title',{name=(mmdhl.names.EntryLabel('static',parent))})) end) end
  local hint=UI.label(frame,L'props.editor.hint',f.Small,s(36)) hint:Dock(TOP) hint:SetWrap(true) hint:SetTextColor(UI.colors.muted)
  local left=frame:Add('DScrollPanel') left:Dock(LEFT) left:SetWide(s(420)) left:DockMargin(0,s(6),s(14),0)
  local status=UI.label(frame,'',f.Small,s(22)) status:Dock(BOTTOM) status:SetTextColor(UI.colors.muted)

@@ -50,12 +50,17 @@ table.Count=function(t) local n=0 for _ in pairs(t) do n=n+1 end return n end
 table.GetKeys=function(t) local k={} for key in pairs(t) do k[#k+1]=key end return k end
 math.Clamp=function(v,a,b) return math.min(math.max(v,a),b) end
 util={JSONToTable=function(s) if type(s)~='string' then return nil end return py_decode(s) end,TableToJSON=function(t) return py_encode(t) end}
-SysTime=os.clock CurTime=os.clock
-ERRORS={} ErrorNoHalt=function(m) ERRORS[#ERRORS+1]=m end
+SysTime=os.clock CurTime=os.clock FRAME=0 RealTime=function() return FRAME/60 end
+unpack=table.unpack
+function table.RemoveByValue(t,v) for i,o in ipairs(t) do if o==v then table.remove(t,i) return i end end end
+function mmdhl.CacheSize(path) return file.Size('mmd_hotloader/'..path,'DATA') end
+function mmdhl.CacheFile(path) return mmdhl.CacheSize(path), file.Time('mmd_hotloader/'..path,'DATA') end
+function mmdhl.InCache(path) return mmdhl.CacheSize(path)>=0 end
+MsgN=function() end ERRORS={} ErrorNoHalt=function(m) ERRORS[#ERRORS+1]=m end
 NOTICES={} notification={AddProgress=function() end,Kill=function() end,AddLegacy=function(m) NOTICES[#NOTICES+1]=m end}
 NOTIFY_ERROR=1 NOTIFY_GENERIC=0
 HOOKS={} hook={Add=function(event,name,fn) HOOKS[event]=HOOKS[event] or {} HOOKS[event][name]=fn end,Run=function(event,...) for _,fn in pairs(HOOKS[event] or {}) do fn(...) end end,Remove=function(event,name) if HOOKS[event] then HOOKS[event][name]=nil end end}
-timer={Simple=function(_,fn) fn() end,Create=function(_,_,_,fn) fn() end,Remove=function() end}
+timer={Exists=function() return false end,Simple=function(_,fn) fn() end,Create=function(_,_,_,fn) fn() end,Remove=function() end}
 game={SinglePlayer=function() return SINGLE end,IsDedicated=function() return DEDICATED end}
 SINGLE=true DEDICATED=false CLIENT=true SERVER=false
 LocalPlayer=function() return {IsListenServerHost=function() return false end} end
@@ -69,6 +74,8 @@ FS={} ADDONS={} MTIME={} NOW=100
 local function key(path,id) return id..'|'..path end
 function TOUCH(k) NOW=NOW+1 MTIME[k]=NOW end
 file={
+ Delete=function(path) FS[key(path,'DATA')]=nil end,
+ Rename=function(a,b) FS[key(b,'DATA')]=FS[key(a,'DATA')] FS[key(a,'DATA')]=nil end,
  Read=function(path,id) return FS[key(path,id or 'DATA')] end,
  Write=function(path,value) FS[key(path,'DATA')]=value TOUCH(key(path,'DATA')) end,
  Exists=function(path,id) return FS[key(path,id or 'DATA')]~=nil end,
@@ -105,6 +112,8 @@ mmdhl.native=native
 local function remove(prefix,ids) for _,id in ipairs(ids) do for k in pairs(FS) do if k:find(id,1,true) and k:sub(1,5)=='DATA|' then FS[k]=nil end end end end
 DELETED={}
 mmdhl.library.Refresh=function() REFRESHED=(REFRESHED or 0)+1 end
+mmdhl.library.Relist=mmdhl.library.Refresh
+mmdhl.library.Add=mmdhl.library.Refresh
 mmdhl.library.Delete=function(ids,done) for _,id in ipairs(ids) do DELETED[#DELETED+1]=id end remove('assets',ids) done(true,'Deleted.') end
 mmdhl.props.library.Refresh=function() end
 mmdhl.props.library.Delete=function(ids,done) for _,id in ipairs(ids) do DELETED[#DELETED+1]=id end remove('static',ids) done(true,'Deleted.') end
@@ -113,6 +122,7 @@ attach(lua)
 # The shared arms-choice cleaner lives in materials.lua.
 materials = (ROOT / 'addon/lua/mmdhl/materials.lua').read_text(encoding='utf-8')
 lua.execute(materials[materials.index('function mmdhl.CleanArmsParts('):materials.index('function mmdhl.ApplyBodygroupState(')])
+lua.globals().include=lambda path:lua.execute((ROOT / 'addon/lua' /path).read_text(encoding='utf8'))
 lua.execute((ROOT / 'addon/lua/mmdhl/workshop.lua').read_text(encoding='utf-8'))
 W = lua.eval('mmdhl.workshop')
 G = lua.globals()
@@ -165,6 +175,7 @@ def unmount(pkg):
 
 def run(frames=400):
     for _ in range(frames):
+        G.FRAME+=1
         for fn in list(G.HOOKS['Think'].values()): fn()
 
 
@@ -251,9 +262,10 @@ native.PollAddonPackageScan=function() return py_encode({{},{DEMO_ID}}) end
 ''')
 G.DEMO_ID = demo_id
 W.Scan(); run()
+assert not list(G.ERRORS.values()),list(G.ERRORS.values())
 assert G.CALLS and all(c[1] == 'begin' for c in G.CALLS.values())
 begun = {c[2]: c for c in G.CALLS.values()}
-assert set(begun) == set(payload), 'every file installed once'
+assert len(G.CALLS)==len(payload) and set(begun) == set(payload), ('every file installed once', len(G.CALLS),set(begun)^set(payload),W.error)
 assert begun[f'static/assets/{prop}.gmdl'][5] == files[f'static/assets/{prop}.gmdl']['packed']
 origin = W.Origin('character', character)
 assert origin['wsid'] == '123456' and origin['title'] == 'Anime Pack' and origin['workshop'] and origin['author'] == 'Tester'
@@ -282,7 +294,7 @@ model_path, texture_path = f'assets/{character}/model.bin', f'textures/{texture_
 G.FS['DATA|mmd_hotloader/' + model_path] = 'x' * 10
 del G.FS['DATA|mmd_hotloader/' + texture_path]
 calls = len(G.CALLS); W.Scan(); run()
-assert [G.CALLS[i][2] for i in range(calls + 1, len(G.CALLS) + 1)] == [model_path, texture_path], 'resized and missing installed files are installed again'
+assert [G.CALLS[i][2] for i in range(calls + 1, len(G.CALLS) + 1)] == [model_path, texture_path], ('resized and missing installed files are installed again',[G.CALLS[i][2] for i in range(calls + 1,len(G.CALLS)+1)],list(G.ERRORS.values()))
 assert W.state.assets['character:' + character]['installed'] and W.Origin('character', character)
 # A file changed in place (same size) is found by hashing, once per session after
 # the scan, the installed files modified since they were installed or last hashed:
@@ -298,6 +310,7 @@ def verify_frames():
     hashes = []
     while len(hashes) < 100:
         before = G.HASHED
+        G.FRAME+=1
         for fn in list(G.HOOKS['Think'].values()): fn()
         hashes.append(G.HASHED - before)
         if len(G.CALLS) > calls: break
@@ -326,16 +339,38 @@ assert G.HASHED == hashed + 1 and len(G.CALLS) == calls, 'a touched file is hash
 new_session(); hashed = G.HASHED; W.Scan(); run()
 assert G.HASHED == hashed, 'a file that matched is remembered with its new time'
 lua.execute('SysTime=os.clock HASH_COST=nil')
-# The player's own import of a packaged model (no install record) is left alone,
-# even when a file's size differs (another importer version's manifest layout).
+# The subscribed revision supplies the model while mounted. The existing
+# player's settings must come back unchanged when the subscription ends.
 manifest_path, key = f'assets/{character}/manifest.json', 'character:' + character
 record = W.state.assets[key]
 W.state.assets[key] = None
 G.FS['DATA|mmd_hotloader/' + manifest_path] = 'x' * (files[manifest_path]['size'] + 5)
+library_path = 'DATA|mmd_hotloader/library/' + character + '.json'
+own = G.FS[library_path]
 calls = len(G.CALLS); W.Scan(); run()
-assert len(G.CALLS) == calls and W.state.assets[key] is None, "a player's own import was taken over as a Workshop install"
-G.FS['DATA|mmd_hotloader/' + manifest_path] = 'x' * files[manifest_path]['size']
+assert [G.CALLS[i][2] for i in range(calls+1,len(G.CALLS)+1)] == [manifest_path]
+assert W.state.assets[key].ownBefore and W.state.assets[key].installed
+assert G.FS[library_path] != own
+unmount(workshop_pkg); G.ADDONS = to_lua([])
+backup = 'DATA|mmd_hotloader/workshop/own/' + character + '/library/' + character + '.json'
+assert G.FS[backup] == own
+# A full disk must leave both the only good copy and the pending restore.
+G.RESTORE_PATH = library_path.split('|',1)[1]
+lua.execute('ORIGINAL_WRITE=file.Write file.Write=function(p,t) if p==RESTORE_PATH then return false end return ORIGINAL_WRITE(p,t) end')
+W.Scan(); run()
+assert G.FS[backup] == own and W.state.assets[key].ownBefore
+lua.execute('file.Write=ORIGINAL_WRITE')
+W.Scan(); run()
+assert G.FS[backup] is None
+assert W.state.assets[key] is None and W.InCache('character', character), (W.state.assets[key],W.InCache('character',character),list(G.ERRORS.values())[-2:])
+assert G.FS[library_path] == own, 'a Workshop model displaced personal settings permanently'
+# Restore the originally installed package to exercise ordinary deletion below.
+G.ADDONS = to_lua([{'title': 'Anime Pack', 'wsid': '123456', 'mounted': True, 'file': 'content/4000/123456/anime.gma'},
+                   {'title': 'Renamed Demo', 'wsid': '777', 'mounted': True, 'file': 'content/4000/777/demo.gma'}])
+mount(workshop_pkg, 'Anime Pack', ['GAME', 'Anime Pack', 'WORKSHOP'])
+mount(demo_pkg, 'Demo Pack', ['GAME', 'Demo Pack', 'WORKSHOP'])
 W.state.assets[key] = record
+W.Scan(); run()
 print('PASS: installed models are repaired: sizes at every scan, files modified since their last check hashed once per session, a frame at a time')
 
 # --- Deleting provided models records the choice; rescans respect it; Restore installs again.
@@ -371,15 +406,18 @@ G.ADDONS = to_lua([{'title': 'Anime Pack', 'wsid': '123456', 'mounted': True, 'f
 mount(workshop_pkg, 'Anime Pack', ['GAME', 'Anime Pack', 'WORKSHOP'])
 G.FS['DATA|mmd_hotloader/' + texture_path] = None  # uninstalling kept the texture; start without it
 G.FAIL_PATH = texture_path
+# Leave time for the first two commits to reach disk before the texture fails.
+lua.execute("CLOCK=0 SysTime=function() CLOCK=CLOCK+.0025 return CLOCK end")
 W.Scan(); run()
+lua.execute("SysTime=os.clock")
 assert W.InCache('character', character) and 'DATA|mmd_hotloader/' + texture_path not in G.FS
-assert W.state.assets['character:' + character] is None, 'a failed install leaves no completion record'
+assert W.state.assets[key].installing and not W.state.assets[key].installed, 'interrupted work must be marked, never complete'
 G.FAIL_PATH = None
 calls = len(G.CALLS); W.Scan(); run()
 assert [G.CALLS[i][2] for i in range(calls + 1, len(G.CALLS) + 1)] == [texture_path], 'a rescan transfers only the missing texture'
 assert 'DATA|mmd_hotloader/' + texture_path in G.FS and W.state.assets['character:' + character]['installed']
 del G.FS['DATA|mmd_hotloader/' + texture_path]
-stored = json.loads(G.FS['DATA|mmd_hotloader/workshop/state.json']); del stored['assets']['character:' + character]
+stored = json.loads(G.FS['DATA|mmd_hotloader/workshop/state.json']); stored['assets'][key] = {'installing': True}
 G.FS['DATA|mmd_hotloader/workshop/state.json'] = json.dumps(stored)
 lua.execute('mmdhl.workshop=nil')
 lua.execute((ROOT / 'addon/lua/mmdhl/workshop.lua').read_text(encoding='utf-8'))

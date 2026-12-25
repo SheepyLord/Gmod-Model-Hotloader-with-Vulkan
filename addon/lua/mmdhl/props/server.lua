@@ -5,11 +5,8 @@ local L=mmdhl.L
 local native=P.native
 local approved=mmdhl.approved
 approved.props=approved.props or {}
--- {default, maximum}: the defaults are 2.3.0's limits; an administrator may raise them up to what
--- the binary module accepts from props imported with full-size textures (2.3.1).
-for name,limit in pairs({mmdhl_prop_max_materials={128,128},mmdhl_prop_max_package_mb={256,2048},mmdhl_prop_max_texture_dimension={4096,16384},mmdhl_prop_max_expanded_mb={1024,4096}}) do
- CreateConVar(name,tostring(limit[1]),FCVAR_ARCHIVE,'Largest static prop this server accepts from uploads (native hard caps still apply)',1,limit[2])
-end
+-- The upload limits P.InLimits reads (mmdhl_prop_max_*) are server_settings.lua's: replicated, so
+-- the spawn menu shows them to every player.
 -- Approval changes also drop the prepared download manifests (sharing.lua).
 local function save() file.CreateDir('mmd_hotloader') file.Write('mmd_hotloader/approved.json',util.TableToJSON(approved,true)) if mmdhl.InvalidateSharedManifests then mmdhl.InvalidateSharedManifests() end end
 local function notice(p,text) if IsValid(p) then net.Start('mmdhl_notice') net.WriteString(tostring(text)) net.Send(p) end end
@@ -78,7 +75,13 @@ function P.ApplyPhysics(ent,id,scale,wait)
  -- A new body starts as 'default': keep what the prop is made of.
  local old=ent:GetPhysicsObject() local surface=IsValid(old) and old:GetMaterial() or ent.MMDHLSurface
  ent:SetModel(P.Placeholder) ent:SetSolid(SOLID_VPHYSICS)
- if not ent:PhysicsInitMultiConvex(hulls) then return false,L'props.error.collider_rejected' end
+ if not ent:PhysicsInitMultiConvex(hulls) then
+  -- The physics engine can refuse a decomposition of a very small prop (hulls far below a unit): one convex around
+  -- all its points still collides like the fast hull, where the prop would otherwise not be placed at all.
+  local merged={}
+  if #hulls>1 then for _,hull in ipairs(hulls) do for _,point in ipairs(hull) do merged[#merged+1]=point end end end
+  if #merged<4 or not ent:PhysicsInitMultiConvex({merged}) then return false,L'props.error.collider_rejected' end
+ end
  ent:SetMoveType(MOVETYPE_VPHYSICS) ent:EnableCustomCollisions(true)
  ent:SetCollisionBounds(P.Vector(info.mins)*scale,P.Vector(info.maxs)*scale)
  local phys=ent:GetPhysicsObject()
@@ -210,8 +213,13 @@ function P.Detach(ent)
  local phys=ent:GetPhysicsObject() phys:SetMass(P.DefaultMass(phys)) phys:EnableMotion(false)
  return true
 end
+-- The attach window opens on what the tool aimed at; a client names the target again when it
+-- attaches, so the server checks it is still within reach (R19, review L-07): the tool's aim
+-- range (4096 units, as for placing) to the target's nearest point.
+P.AttachReach=4096
 local function mayUseTarget(p,target)
  if not IsValid(target) or target:IsWorld() then return false,L'props.attach.aim_target' end
+ local eye=p:EyePos() if target:NearestPoint(eye):DistToSqr(eye)>P.AttachReach^2 then return false,L'props.attach.aim_target' end
  if target:IsPlayer() and target~=p and not p:IsAdmin() then return false,L'props.attach.admin_players' end
  local tr={Entity=target,Hit=true,HitPos=target:WorldSpaceCenter(),HitNormal=Vector(0,0,1),HitNonWorld=true}
  local weapon=p:GetActiveWeapon() local tool=IsValid(weapon) and weapon:GetClass()=='gmod_tool' and weapon:GetToolObject() or nil

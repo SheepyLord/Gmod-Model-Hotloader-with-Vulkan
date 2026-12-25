@@ -69,7 +69,7 @@ game={SinglePlayer=function() return true end}
 NOW=0 RealTime=function() NOW=NOW+1 return NOW end
 CLIPBOARD=nil SetClipboardText=function(t) CLIPBOARD=t end
 MESSAGES={} Derma_Message=function(...) MESSAGES[#MESSAGES+1]={...} end Derma_Query=function(...) MESSAGES[#MESSAGES+1]={...} end
-FILES={} file={Read=function(p) return FILES[p] end,Write=function(p,v) FILES[p]=v end,CreateDir=function() end,Find=function() return {},{} end}
+FILES={} file={Exists=function(p) return FILES[p]~=nil end,Read=function(p) return FILES[p] end,Write=function(p,v) FILES[p]=v end,CreateDir=function() end,Find=function() return {},{} end}
 util={TableToJSON=function(v) return py_encode(v) end,JSONToTable=function(v) return py_decode(v) end}
 -- Panels record what the window shows; Add makes a child, unknown methods are no-ops.
 function panel(kind)
@@ -305,12 +305,12 @@ local function noted(text) for _,n in ipairs(NOTES) do if n==text then return tr
 local base={state='complete',asset=string.rep('f',64),source='C:/m/hero.pmx',filename='hero.pmx',info={name='Hero'},fit={ok=true}}
 poll(base) for _,n in ipairs(NOTES) do assert(not n:find('sources.local',1,true),'a readable list was reported: '..n) end
 local damaged=table.Copy(base) damaged.registryBackup='sources.local.json.damaged-20261009-101500' poll(damaged)
-local want=L('library.import.registry_damaged',{file='mmd_hotloader/sources.local.json.damaged-20261009-101500'})
+local want=L('library.import.registry_damaged',{file='data/mmd_hotloader/sources.local.json.damaged-20261009-101500'})
 assert(want:find('mmd_hotloader/sources.local.json.damaged-20261009-101500',1,true) and noted(want) and CHAT[#CHAT]:find(want,1,true),'the kept list was not reported')
 -- A static prop's list lives in mmd_hotloader/static.
 mmdhl.props={library={OnImported=function() return 'Imported Box',0 end},ImportOptions=function() return {} end}
 poll({state='complete',kind='static',asset=string.rep('f',64),source='C:/m/box.obj',filename='box.obj',info={name='Box'},registryBackup='sources.local.json.damaged-20261009-101501'})
-assert(noted(L('library.import.registry_damaged',{file='mmd_hotloader/static/sources.local.json.damaged-20261009-101501'})),'the static prop list was not reported')
+assert(noted(L('library.import.registry_damaged',{file='data/mmd_hotloader/static/sources.local.json.damaged-20261009-101501'})),'the static prop list was not reported')
 mmdhl.props=nil
 ''')
 print('PASS: a damaged list of source paths is reported with the name it was kept under')
@@ -335,7 +335,7 @@ TIMERS={} FRAMES={} mmdhl.props=nil
 -- A reloaded character's new revision is imported with the one it replaces, so its terms
 -- record carries over where the source's readmes cannot be read again; only that source's.
 local old,new=string.rep('a',64),string.rep('b',64)
-library.Refresh=function() end mmdhl.boneMapper=nil library.entries={[old]={id=old,source='C:/m/hero.fbx'}}
+library.Refresh=function() end mmdhl.boneMapper=nil library.Rows()[old]={id=old,source='C:/m/hero.fbx'}
 local IMPORTED={} mmdhl.terms={Imported=function(kind,id,source,previous) IMPORTED[#IMPORTED+1]={kind=kind,id=id,source=source,previous=previous} end}
 mmdhl.native.Reload=function(id) assert(id==old) return 21 end
 assert(library.ReloadCharacter(old)==true and library.job==21,'the reload did not start')
@@ -346,7 +346,7 @@ library.job=21 poll({state='complete',asset=new,source='C:/m/hero.fbx',filename=
 assert(IMPORTED[2].kind=='character' and IMPORTED[2].id==new and IMPORTED[2].source=='C:/m/hero.fbx' and IMPORTED[2].previous==old,'a reloaded character was imported without the revision it replaces')
 library.job=22 poll({state='complete',asset=string.rep('d',64),source='C:/m/hero.fbx',filename='hero.fbx',info={name='Hero'},fit={ok=true}})
 assert(IMPORTED[3].previous==nil,'a later import of the same file still counted as the reload')
-mmdhl.terms=nil library.entries={}
+mmdhl.terms=nil library.Rows()[old]=nil
 ''')
 print('PASS: on another player\'s server the refusal is in the player\'s language; a reloaded character keeps the revision it replaces')
 
@@ -372,7 +372,11 @@ FIT_ERROR='No bone found for: left thigh, left lower leg'
 native.RequestCarrierFit=function() return nil,FIT_ERROR end
 ''')
 spawn.execute('load=loadstring')  # lua_source.definition compiles with load (Lua 5.2 style)
-spawn.execute(definition(spawn, SERVER, 'function mmdhl.Spawn('))
+spawn.execute("game={SinglePlayer=function() return false end}")
+spawn.execute('mmdhl.pictures={Ready=function() return true end,Ask=function() return function() return true end end}')
+spawn.execute(definition(spawn, SERVER, 'local function poll(')+
+              SERVER[SERVER.index('local function leave(job)'):SERVER.index('function mmdhl.Spawn(')]+
+              definition(spawn, SERVER, 'function mmdhl.Spawn('))
 spawn.execute(r'''
 local id=string.rep('d',64) local got
 mmdhl.Spawn({},id,{angles={0,0,0}},function(ent,err) got=err end)
@@ -420,7 +424,7 @@ pick('C:/m/hero.pmx') assert(CALLS[#CALLS].options=='{}')
 library.job=nil assert(library.ReloadCharacter(string.rep('a',64)) and RELOADS[#RELOADS].settings=='{}')
 -- On, with a binary module that cannot: imports as before and says why once; turned on, the setting goes off again.
 CONVARS.mmdhl_import_full_textures='1'
-library.job=nil pick('C:/m/hero.pmx') assert(CALLS[#CALLS].options=='{}' and #NOTICES==1 and NOTICES[1][1]==L'library.full_textures.feature' and NOTICES[1][2]=='2.3.1')
+library.job=nil pick('C:/m/hero.pmx') assert(CALLS[#CALLS].options=='{}' and #NOTICES==1 and NOTICES[1][1]==L'library.full_textures.feature' and NOTICES[1][2]=='2.4.0')
 library.job=nil pick('C:/m/hero.pmx') assert(#NOTICES==1,'the update notice repeats on every import')
 CALLBACKS.mmdhl_import_full_textures('mmdhl_import_full_textures','0','1') assert(CONVARS.mmdhl_import_full_textures=='0' and #NOTICES==2)
 -- With one that keeps them (GetCapabilities().fullTextures): the import and the reload ask for them.

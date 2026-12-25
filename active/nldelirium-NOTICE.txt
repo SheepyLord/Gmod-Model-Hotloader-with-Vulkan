@@ -1,0 +1,48 @@
+gmsv_mmdhl_active_win64.dll and gmsv_mmdhl_active_linux64.dll
+Delirium Physics for the Model Hotloader's Dynamic Active Ragdoll
+
+This module is free software under the GNU General Public License, version 3 only: you may use it, pass it on
+and change it under that licence, whose text is nldelirium-LICENSE.txt beside this file. It comes with no
+warranty.
+
+It is a MODIFIED build of Delirium Physics, the "no game" fork, version 0.7.0:
+    https://github.com/ronokopl/delirium-physics-no-game
+    commit 7d291653a478a7730caa2648997ac5417813a2cc
+which is itself a modified fork of Delirium Physics by its original authors:
+    https://github.com/PVCPC/delirium-physics
+Only the engine, its data readers, its C interface and, of its playroom, the stand-in get-up motions (see
+below) are built, on the fork's own stand-in numbers and character. No game file is read, and none is shipped.
+
+Changed here (2026-12-02, the RTX Remix for Garry's Mod package):
+  - the C interface's entry points unwind instead of aborting the process, so that a fault inside the engine
+    ends one body and not the game;
+  - the C interface's step sends the follow-up lines of the engine's extra behaviours on at the next step, with
+    the engine's own function for it, as the engine's playroom does (crates/delirium-sdk/src/lib.rs, one place);
+  - the C interface has two functions more, which read and set the zero pose of an agent's joints, the second from
+    a pose the agent is given, read as the engine reads such a pose (crates/delirium-sdk/src/lib.rs, before
+    nm_agent_keyframe; 2026-12-03);
+  - and three edits of its source (2026-12-03, the sixth round): an agent's elbows are aimed no straighter than a
+    floor it is given (crates/delirium/src/nm.rs, after the joints' holds); its C interface has two functions more,
+    which set that floor and recentre an agent's joints at a pose it is given with the engine's own recentring
+    (crates/delirium-sdk/src/lib.rs, before nm_agent_keyframe); and a shot's reaction knows the attacker the agent
+    was given (crates/delirium-sdk/src/lib.rs, the three places a shot's hit is made);
+  - of the playroom (crates/delirium-room, which is not built) one part is taken as it is: from its getup.rs,
+    the stand-in get-up motions, their key poses, and the four methods that lay a motion onto a body, with the
+    two recorded motions beside that file (getup-front-kimodo.txt, getup-back-kimodo.txt);
+  - a Garry's Mod module (nldelirium) is linked in front of it: it fits the engine's body to a Model Hotloader
+    carrier's skeleton, steps it, hands the engine what the game's physics did to the character's body shapes,
+    pulls it by a part, plays the get-up motions on a body that lies, and hands its pose to the game's Lua.
+
+Standalone changes (25 December 2026):
+  - The filename keeps this module separate from the RTX package. Linux looks up Lua in
+    the active game and keeps the worker code loaded while the process is running.
+
+Source code:
+  - The engine comes from the repository and commit above.
+  - The module source, exact changes to the engine, Cargo.lock and build script ship at
+    https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan
+    under active/ and scripts/build-active.py in the tag matching this package.
+    To rebuild, follow active/README.md in that tag.
+
+Neither this module nor the engine is affiliated with or endorsed by Rockstar Games, Take-Two Interactive or
+NaturalMotion.

@@ -1,5 +1,7 @@
 # 03 — Engine integration (runtime)
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 Covers runtime after import: native Lua API, carriers becoming engine models and visible characters, rendering, VPhysics bridge, safety layer, networking. See also chapters 02 (import), 04 (physics), 05 (props), 08 (renderers). Checked against `main` @ `9e02a27` (native 2.3.0); code wins over docs (differences in §12).
 
 **Terms**
@@ -55,7 +57,7 @@ Realm: B both, C client, S server, B\* both but restricted at run time.
 
 | Group | Functions | Realm | Lua callers |
 |---|---|---|---|
-| Install | `GetCapabilities` (api 1, rigVersion 3, rigGenerator 31, rigGeneratorMin 30, physicsEditor 1, sharingVersion 2, fullTextures and propFullTextures 16384 from 2.3.1), `GetInstallationInfo`, `ConfigureCompatibility`, `CheckCompatibility`; `{Start,Poll}InstallationProbe` (C, worker self-test) | B/C | installation; capabilities also actors, physics_editor, bone_mapper_ui |
+| Install | `GetCapabilities` (api 1, rigVersion 3, rigGenerator 31, rigGeneratorMin 30, physicsEditor 1, sharingVersion 2, fullTextures and propFullTextures 16384, secondaryGravity 16 and secondaryBuoyancy 1 from 2.3.1), `GetInstallationInfo`, `ConfigureCompatibility`, `CheckCompatibility`; `{Start,Poll}InstallationProbe` (C, worker self-test) | B/C | installation; capabilities also actors, physics_editor, bone_mapper_ui |
 | Imports | `Browse`, `BeginImport`, `Reload`, `PollJob`, `CancelJob` (one worker job); `PropDerive`, `PropReload`, `DeleteAssets`, `InspectModelNotes` (C) | B\*/C | library, props/library, bone_mapper_ui, terms |
 | Assets/fit | `RequestAsset`+`AssetInfo` (async load), `{Start,Poll}AssetCheck`, `ForgetAssets`, `GetBoneMapProposal`, `InspectBoneMap`, `PreviewCarrierFit` | B | server, instances, native_render, workshop, bone_mapper, physics_editor |
 | Carriers | `RequestCarrierFit` (async; false until done), `PrepareCarrier` (sync: `.phy` via bridge, writes `rigs/<key>`, returns manifest), `ReadAnimationModel` | S | server, carrier, actors, persistence |
@@ -64,7 +66,7 @@ Realm: B both, C client, S server, B\* both but restricted at run time.
 | Frame/draw | `SubmitPresentationMatrixBatch` (older `SubmitPresentationBatch`, `SubmitPresentationPose`), `MarkTeleport`, `PrepareFrame`, `SetInstanceMaterials`, `DrawInstance`, `Draw`, `SetupSourceLighting`, `{Register,Remove}SourceShadow`, `CheckRenderer` | C | native_render, client, instances |
 | Render config/diag | `SetNativeVertexCache`, `SetCompactVertices`, `SetGpuSkinning`, `SetFlashlightOverlapGuard`, `SetSoftAlpha`, `SetPoseSmoothing`, `SetRenderSuspended`, `PruneRenderCache`, `RenderStatus`, `RenderStats`, `RenderFrameStats`, `GetLightingState`, `GetDrawAge`, `GetAlignmentProbe`, `GetModelAnimationDiagnostics`, `StartMainThreadSampling`, `ReadMainThreadSamples` (Windows) | C | native_render (convars), performance, first_person |
 | Previews | `{Create,Draw,Clear}Preview`, `{Create,Draw,Destroy}EditorPreview`, `GetEditorPreviewBounds`, `GetMaterialMesh`, `GetMaterialPositions` | C | ui, bodygroups, materials |
-| Secondary | `{Get,Set}SecondaryBackend`, `SetSecondaryCollision{Mode,Flags}`, `GetSecondaryCapabilities`, `SetVulkanSolverOrdering` (B); `SetSecondary{Quality,Tuning,WaitBudget,Midphase,Sleep,Broadphase}`, `SetSpringRelativeDamping`, `SetWorkers`, `GetWorkerCapabilities` (C) | B/C | secondary_backend, physics_settings, physics_lod |
+| Secondary | `{Get,Set}SecondaryBackend`, `SetSecondaryCollision{Mode,Flags}`, `GetSecondaryCapabilities`, `SetVulkanSolverOrdering` (B); `SetSecondary{Quality,Tuning,WaitBudget,Midphase,Sleep,Broadphase}`, `SetSecondaryBuoyancy`, `SetSecondaryWater` (2.3.1), `SetSpringRelativeDamping`, `SetWorkers`, `GetWorkerCapabilities` (C) | B/C | secondary_backend, physics_settings, physics_lod |
 | Scene | `CaptureSecondaryScene`, `SceneInterest` (S); `ExportSecondaryScene`, `ReadSceneChunk`, `AcceptSceneGeometry`, `PublishRemoteScene`, `ClearRemoteScene` | S/B | secondary_collision, scene_sharing |
 | Sharing | `GetSharedManifest`, `SharedFileMatches`, `{Start,Read,Release}SharedExport`, `GetSharedExportSize`, `StartSharedMaterialBuild`, `{Begin,Commit,Cancel}SharedFile`, `AppendSharedChunk`, `PollSharedCommit`, `GetMountablePackage`, `ReadSharedChunk` (unused) | B | sharing, workshop, autorun |
 | Workshop/props | `{Start,Poll,Cancel,Reveal}PackageExport` (C), `{Start,Poll}AddonPackageScan` (B), `Prop{Request,Has,Info,ReadMeshBatch,Hulls,Catalog,CollisionBlob,InstallCollision,Trace,Release,SharedManifest}` (B), `PropDelete` (C) | B/C | workshop(_export), props/\*, mmdhl_prop |

@@ -1,5 +1,7 @@
 # 10 — Debugging, gotchas and known loose ends
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 How to find out what went wrong, the traps that cost earlier sessions time, and the loose ends
 found while writing this guide (verified against `main` @ `9e02a27`). Fix loose ends only when the
 user asks; they are listed so you do not mistake them for your own regressions.

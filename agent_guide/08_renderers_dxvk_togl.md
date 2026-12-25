@@ -1,5 +1,7 @@
 # 08 — Renderer packages: DXVK on Windows, the ToGL shim on Linux
 
+> For the 2.4 changes to the 2.3 baseline, read [Standalone 2.4](12_standalone.md) and the [release procedure](../docs/RELEASE.md).
+
 The native modules never require a particular renderer. The *packages* optionally replace the
 game's Direct3D 9 implementation so that the game renders through Vulkan (DXVK). This has two
 effects the project relies on: lower GPU load, and a Vulkan device that the `gpu_vulkan` physics

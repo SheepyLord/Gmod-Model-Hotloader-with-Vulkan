@@ -77,6 +77,7 @@ CreateClientConVar=function()return {GetBool=function()return true end}end
 cvars={AddChangeCallback=function()end}
 Vector=function(...)return {...}end unpack=table.unpack
 file={Exists=function()return false end}
+mmdhl.InCache=function(path) return file.Exists('mmd_hotloader/'..path,'DATA') end
 Material=function()return worldMat end
 created={}
 CreateMaterial=function(name,shader,params)

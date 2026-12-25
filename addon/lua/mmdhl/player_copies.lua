@@ -52,8 +52,9 @@ end
 meta.DrawModel=function(ent,flags,...)
  local state=checked[ent]
  if state==nil then
-  -- Only client-only entities (index -1) can be another addon's copy.
-  state=IsValid(ent) and ent:EntIndex()<0 and not ent.MMDHLEditorPreview and {retry=0} or false
+  -- Only client-only entities (index -1) can be another addon's copy. A permanent
+  -- helper such as the RTX light updater opts out before its first draw.
+  state=IsValid(ent) and ent:EntIndex()<0 and not ent.MMDHLEditorPreview and ent.MMDHLNeverPlayerCopy~=true and {retry=0} or false
   checked[ent]=state
  end
  if state and panelDepth==0 then
