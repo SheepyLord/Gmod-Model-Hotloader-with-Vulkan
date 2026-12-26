@@ -11,6 +11,8 @@
 - **Saves and repairs.** Older saves and duplicates retain their carriers. The library repairs interrupted installs and missing or resized files. It keeps your settings if a Workshop pack replaces a model you imported. Concurrent imports can share a texture while Windows finishes saving it. A busy file no longer prompts you to delete a valid texture. Animation jumps, hidden helpers, overlapping layers and invalid collision shapes have fixes. Published NPCs stay available across map changes.
 - **Private paths and file checks.** Reload paths move out of the game's data folder. Importers limit model dependencies to the permitted folders. A damaged source list is kept for recovery. Installation checks distinguish the standalone files from the RTX files and report a changed game build in diagnostics. Genuine loading and compatibility failures still raise warnings.
 
+Upgrading from 2.3.0 with RTX? See the [upgrade instructions](README.md#if-you-also-use-rtx-remix) if RTX reports that the old runtime is still installed.
+
 The standalone edition works with the game's normal renderer. RTX material effects, including the path-traced bullet-hole masks, require RTX Remix.
 
 ## Model Hotloader 2.3.1

@@ -26,6 +26,8 @@ Windows needs the Microsoft Visual C++ x64 Redistributable. The ZIP places `mmdh
 
 If you only play with RTX, its package already supplies the Hotloader. If an older standalone installation was displaced by RTX, install the full standalone 2.4.0 ZIP once to get the separate files. Copying a loose add-on into `garrysmod/addons` can override Workshop updates.
 
+**Upgrading from 2.3.0 with RTX.** If RTX says that `bin/win64/mmdhl_runtime_win64.dll` belongs to 2.3.0, close the game and make sure you have installed the complete 2.4.0 Windows `opengl-remix` ZIP. Move only that old DLL outside the game as a backup. Keep the new `mmdhl_vanilla` files and everything in `garrysmod/lua/bin` in place. Restart the game.
+
 ### Troubleshooting
 
 - If a Windows Vulkan installation causes a startup or display problem, move only the `d3d9.dll` supplied by that ZIP out of `bin/win64`. Keep a renderer installed by another tool. On Linux, Steam's **Verify integrity of game files** restores the stock ToGL library.

@@ -34,4 +34,18 @@ The test used a private mount helper for the real GMA on isolated, Workshop-disa
 
 The elevated-floor simulation on Linux showed one short corrective movement in the fourth second. The test checks the correction separately, then requires five seconds under the original 0.5 joule rest limit. The Windows rest test is unchanged. This adjustment changes only the test.
 
-See [the release procedure](RELEASE.md) for verification of the GitHub build and the Steam upload.
+## Distribution checks
+
+The [Windows and Linux jobs](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/actions/runs/51865237888) built [2.4.0](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/tag/2.4.0) at `d7be1a562e8e`. With the packaged workers, 24 imports on each platform, four at a time, produced one common model ID and byte-identical material archives. The highest glibc version needed by the shipped Linux binaries was 2.28.
+
+Windows Defender passed all four ZIPs, the 160-entry public GMA, the 6,017-entry Steam GMA and every extracted folder. The four fresh GitHub downloads matched the published checksums. Defender passed those downloads and their extracted folders again. Both scans allowed ten minutes for a delayed verdict.
+
+The test copies ran the published Windows files on the public, dev and x86-64 branches. With both editions present, the same character settings survived an RTX start, disabling the loader, turning Remix off, removing the configured RTX source and uninstalling the loader. A separate trial renamed a character in each edition. Both names carried over to the other edition.
+
+The original dev test copy displayed a client database warning that was already present in its earlier logs. A fresh dev copy verified against all 2,861 files of build 27327625 passed without this warning.
+
+Leaving the entire Windows 2.3.0 installation in place exposed a warning in the existing RTX edition. It checked `bin/win64/mmdhl_runtime_win64.dll` from 2.3.0 even though its own 2.3.1 runtime was loaded from `garrysmod/lua/bin`. Setting the old file aside cleared that warning. See the [upgrade instructions](../README.md#if-you-also-use-rtx-remix).
+
+The public GMA and the GitHub downloads exclude the recordings. The [Workshop update](https://steamcommunity.com/sharedfiles/filedetails/changelog/3810025467) contains the same 160 public entries, the sound terms and 5,856 recordings. The tests resolved every configured voice choice and each of the 1,190 direct body sound paths.
+
+See [the release procedure](RELEASE.md) for the build and verification steps.
