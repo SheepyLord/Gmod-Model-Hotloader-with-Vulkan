@@ -54,7 +54,7 @@ local function rows(ui)
   if (p.nextUpdate or 0)>RealTime() then return end p.nextUpdate=RealTime()+.5
   local c=GetConVar('mmdhl_damage') local on=c and c:GetBool() or false
   local text=on and L'damage.status.on' or L'damage.status.off'
-  if not D.Available() then text=text..'  ·  '..L'damage.needs_rtx' end
+  if not D.Available() then text=L'damage.needs_native' end
   if not host() then text=text..'  ·  '..L'physics_editor.anatomy.host_only' end
   p:SetText(text)
   p:SetTextColor(on and D.Available() and Color(36,120,64) or ui.muted)
@@ -86,8 +86,13 @@ local function rows(ui)
   {{L'damage.parts.clothing',0},{L'damage.parts.every',1},{L'damage.parts.own',2}})
  ui.text(L'damage.parts.help')
  slider(ui,'mmdhl_damage_holes',L'damage.holes',8,512,L'damage.holes.tooltip')
- choice(ui,'mmdhl_damage_resolution',L'damage.resolution',L'damage.resolution.tooltip',
-  {{L'damage.resolution.auto',0},{L'damage.resolution.512',512},{L'damage.resolution.1024',1024},{L'damage.resolution.2048',2048}})
+ if D.UsingMesh() then
+  choice(ui,'mmdhl_damage_resolution',L'damage.edge_detail',L'damage.edge_detail.tooltip',
+   {{L'damage.resolution.auto',0},{L'damage.edge_detail.low',512},{L'damage.edge_detail.medium',1024},{L'damage.edge_detail.high',2048}})
+ else
+  choice(ui,'mmdhl_damage_resolution',L'damage.resolution',L'damage.resolution.tooltip',
+   {{L'damage.resolution.auto',0},{L'damage.resolution.512',512},{L'damage.resolution.1024',1024},{L'damage.resolution.2048',2048}})
+ end
  ui.action(L'damage.clear_all',function() D.ClearAll() end)
  ui.text(L'damage.clear_all.help')
  ui.action(L'damage.restore',restore)

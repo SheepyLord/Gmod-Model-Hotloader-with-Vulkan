@@ -1,8 +1,7 @@
 -- Bullet holes in imported characters (GitHub issue 41 of the RTX package): shots tear holes in a Model Hotloader
 -- character's clothing. On by default since ADR 0530. Both realms: the server sends each hit on a carrier to the
--- clients that see it, as a point and a direction on the bone it hit; each client paints it with the natives
--- (damage.hpp) into a mask per part, which RTX Remix applies to that part's damaged triangles, the material and its PBR
--- unchanged. The server keeps each character's last hits for players who see it later, for its corpse and for
+-- clients that see it, as a point and a direction on the bone it hit. Each client renders the same hit as a mesh
+-- cut in vanilla or a per-part mask in Remix. The server keeps each character's last hits for later players, corpses,
 -- duplicates and saves. While the switch is off none of it runs: no hook, no timer, no message (D.SetActive in each
 -- realm). Settings: damage_ui.lua (the library's Physics & Performance tab).
 mmdhl=mmdhl or {}
@@ -31,7 +30,7 @@ D.CLIENT_SETTINGS={
  {'mmdhl_damage_beneath','0',0,2,'Bullet holes: what shows where a model has no body under its clothing: 0 its own skin, 1 a dark inside, 2 nothing'},
  {'mmdhl_damage_parts','0',0,2,'Bullet holes: which parts tear: 0 clothing and accessories, 1 every part, 2 each character\'s own choice'},
  {'mmdhl_damage_holes','64',8,512,'Bullet holes: holes per character; past it the oldest go'},
- {'mmdhl_damage_resolution','0',0,2048,'Bullet holes: texels across each part\'s hole texture: 512, 1024 or 2048; 0 goes by the graphics preset (Low 512, Ultra 2048, else 1024)'},
+ {'mmdhl_damage_resolution','0',0,2048,'Bullet hole edge detail in vanilla and mask resolution in RTX Remix. 0 selects automatic, 512 low, 1024 medium, 2048 high.'},
 }
 for _,d in ipairs(D.SETTINGS) do CreateConVar(d[1],d[2],FCVAR_REPLICATED,d[5],d[3],d[4]) end
 if CLIENT then for _,d in ipairs(D.CLIENT_SETTINGS) do CreateClientConVar(d[1],d[2],false,false,d[5],d[3],d[4]) end end
@@ -616,7 +615,13 @@ if CLIENT then
  D.CLOTHS=2048
  D.SEEN=D.LOG_SIZE*2
  D.ASKS_PER_TICK=8   -- logs asked for every half second, at most (the server answers 20 a second)
- function D.Available() return native~=nil and isfunction(native.DamageHit) and native.DamageAvailable() end
+ function D.Available()
+  return native~=nil and isfunction(native.DamageHit) and isfunction(native.DamageAvailable) and native.DamageAvailable()
+ end
+ function D.UsingMesh()
+  if native and isfunction(native.DamageRenderer) then return native.DamageRenderer()=='mesh' end
+  return mmdhl.Standalone==true and not D.Available()
+ end
  function D.Showing() return D.Available() and on('mmdhl_damage_show') end
  local function int(name,fallback) local c=GetConVar(name) return c and c:GetInt() or fallback end
  -- What lies beneath a hole where the model has nothing: the natives draw it, for every character at once.
@@ -667,6 +672,9 @@ if CLIENT then
  end
  cvars.AddChangeCallback(TAB,function(_,_,value) fit={next=0,picked=tonumber(value),since=changed('user.conf')} end,'MMDHL.DamageResolution')
  function D.Fitting()
+  -- A previous RTX session can leave its settings and status report on disk.
+  -- A vanilla start has its own default. Preserve explicit choices across starts.
+  if D.UsingMesh() then return 1024 end
   if fit.size and RealTime()<fit.next then return fit.size end
   fit.next=RealTime()+20
   local user,rtx=changed('user.conf'),changed('rtx.conf')
@@ -815,7 +823,7 @@ if CLIENT then
   if not (result and result.error) then mark(instance,hit.serial,ent) end
   -- Only what was seen as it happened says how the cloth hung then.
   if live then remember(hit.serial,result and result.cloth) end
-  -- Only a hit that painted texels is a hole and has a number: one on skin, or on cloth no setting lets tear, is not
+  -- Only a hit that cut cloth or painted texels has a number. A hit on skin or excluded clothing is not
   -- kept, so it neither counts against the holes per character nor offers a clear.
   if result and result.shot then
    local r=record(instance,ent)
@@ -1044,7 +1052,7 @@ if CLIENT then
  local folder='mmdhl_damage_test'
  local function allowed(command)
   if not test:GetBool() then MsgN(command..': set mmdhl_damage_test 1 first') return false end
-  if not D.Available() then MsgN(command..': RTX Remix\'s damage masks are not available in this game') return false end
+  if not D.Available() then MsgN(command..': '..mmdhl.L('damage.needs_native')) return false end
   return true
  end
  local function record(name,text) file.CreateDir(folder) file.Write(folder..'/'..name..'.json',text or 'null') end
@@ -1074,10 +1082,10 @@ if CLIENT then
   if not result then MsgN('mmdhl_damage_shoot: '..tostring(err)) return end
   record('shoot',result)
   local r=util.JSONToTable(result) or {}
-  local painted=0
-  for _,p in ipairs(r.painted or {}) do painted=painted+(p.texels or 0) end
-  MsgN(string.format('mmdhl_damage_shoot: %s at %.1f units, part %s "%s", cut from part %s; %d parts, %d texels; %.2f ms',
-   tostring(best.ent),r.t or -1,tostring(r.part),tostring(r.partName or ''),tostring(r.tearPart or 'none'),#(r.painted or {}),painted,r.ms or 0))
+  local painted,faces=0,0
+  for _,p in ipairs(r.painted or {}) do painted=painted+(p.texels or 0) faces=faces+(p.cutFaces or 0) end
+  MsgN(string.format('mmdhl_damage_shoot: %s at %.1f units, part %s "%s", cut from part %s; %d parts, %d faces, %d texels; %.2f ms',
+   tostring(best.ent),r.t or -1,tostring(r.part),tostring(r.partName or ''),tostring(r.tearPart or 'none'),#(r.painted or {}),faces,painted,r.ms or 0))
  end)
  concommand.Add('mmdhl_damage_stats',function()
   if not allowed('mmdhl_damage_stats') then return end
@@ -1089,7 +1097,9 @@ if CLIENT then
    if info and info.parts and #info.parts>0 then parts[#parts+1]={entity=tostring(c.ent),instance=c.instance,holes=D.Holes(c.ent),parts=info.parts,bytes=info.bytes,retired=info.retired} end
   end
   record('stats',util.TableToJSON({runtime=runtime,render=render.damage,characters=parts}))
-  if runtime then
+  if D.UsingMesh() and render.damage then
+   MsgN(string.format('mmdhl_damage_stats: %d mesh draws, %d replacement triangles, %d lining draws',render.damage.meshDraws or 0,render.damage.meshTriangles or 0,render.damage.liningDraws or 0))
+  elseif runtime then
    MsgN(string.format('mmdhl_damage_stats: %d masks, %d draws masked, %d bound, %d sets without a draw, %d stale',runtime.masksAlive or 0,runtime.drawsMasked or 0,runtime.drawsBound or 0,runtime.setsWithoutDraw or 0,runtime.staleDraws or 0))
   end
  end)

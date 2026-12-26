@@ -1449,9 +1449,8 @@ FUNCTION(PrepareFrame) {
  push(LUA,{{"prepareWallMs",elapsed},{"physicsWorkMs",physics},{"poseWorkMs",pose},{"deformWorkMs",deform},{"sceneWorkMs",scene},{"simulationSteps",steps},{"workers",workerCount()},{"asyncWorlds",asynchronous},{"asyncLagMs",lag},{"sleepingBodies",sleeping},{"changedBones",changed},{"fullChanges",full},{"fullMorph",fullMorph},{"fullStatics",fullStatics},{"fullSoft",fullSoft},{"fullBuffer",fullBuffer},{"idleInstances",idle}});return 2;
 } END_FUNCTION
 FUNCTION(PruneRenderCache) {pruneRenderCache(LUA->GetBool(1));return 0;} END_FUNCTION
-// Bullet damage on imported characters (damage.hpp; GitHub issue 41 of the RTX package, phase 2). DamageAvailable():
-// whether RTX Remix's damage masks are there. DamageHit(instance, origin, direction[, options JSON]): a shot along the
-// ray, its holes painted into the parts' masks; a JSON string (hit, t, point, part and its name, where the cut started,
+// DamageRenderer() reports the current draw path. DamageHit(instance, origin, direction[, options JSON]) traces the
+// ray and cuts faces or paints masks. It returns a JSON string (hit, t, point, part and its name, where the cut started,
 // the parts painted with their texels, rectangle and damaged triangles, what was tested, ms). Options: radius, fray,
 // fringe, darkness, depth, through, length (Source units), maskSize (512, 1024 or 2048), firstPartOnly, tearable ("clothing",
 // "every", "listed" with parts), seed, exhaustive. DamageRebuild(instance, shots JSON): every hole replaced by the shots,
@@ -1514,7 +1513,10 @@ static bool damageAt(const Json& options,damage::Earlier& out){
  out.word.reset();if(options.contains("cloth"))try{damage::readCloth(options.at("cloth"),out);}catch(const std::exception&){}
  return true;
 }
-FUNCTION(DamageAvailable) {LUA->PushBool(damage::maskApi().ready());return 1;} END_FUNCTION
+// A leftover RTX installation or a Vulkan d3d9.dll is not an active RTX
+// renderer. Only a fixed-function start uses the runtime's mask interface.
+FUNCTION(DamageAvailable) {LUA->PushBool(!fixedFunctionRenderer()||damage::maskApi().ready());return 1;} END_FUNCTION
+FUNCTION(DamageRenderer) {LUA->PushString(fixedFunctionRenderer()?"remix":"mesh");return 1;} END_FUNCTION
 // DamageHit(instance, origin, direction, options[, pose]): a shot on the pose drawn now, from the bone options.at names as
 // that pose has it (without options.at, or before any pose, the ray given), or, with a pose or options.cloth ("cloth" in the
 // result of the hit painted as it happened), on the character as it stood then (the former stands in when that meets
@@ -1524,7 +1526,7 @@ FUNCTION(DamageHit) {
  const bool pose=LUA->IsType(5,GarrysMod::Lua::Type::String);
  damage::Earlier earlier;if(pose)earlier=damagePose(stringArg(LUA,5));
  const bool placed=damageAt(given,earlier),then=placed&&(pose||earlier.word);if(placed)ray=damage::drawnShot(p,earlier,ray);
- if(!p.damage)p.damage=std::make_unique<damage::InstanceDamage>();
+ if(!p.damage)p.damage=std::make_unique<damage::InstanceDamage>(fixedFunctionRenderer());
  push(LUA,p.damage->hit(p,ray,options,then?&earlier:nullptr));return 1;
 } END_FUNCTION
 FUNCTION(DamageProbe) {
@@ -1539,7 +1541,7 @@ FUNCTION(DamageRebuild) {
  if(!list.is_array()&&!(list.is_object()&&list.empty()))throw std::runtime_error("Damage shots must be a list");
  if(list.size()>4096)throw std::runtime_error("Too many damage shots");
  std::vector<uint64_t> keep;for(auto& one:list){const double id=one.get<double>();if(!(id>=1&&id<9007199254740992.))throw std::runtime_error("Invalid damage shot");keep.push_back(uint64_t(id));}
- if(!p.damage)p.damage=std::make_unique<damage::InstanceDamage>();
+ if(!p.damage)p.damage=std::make_unique<damage::InstanceDamage>(fixedFunctionRenderer());
  push(LUA,p.damage->rebuild(keep));return 1;
 } END_FUNCTION
 FUNCTION(DamageCollect) {auto& p=world().get(number(LUA,1));if(p.damage)p.damage->collect(false);LUA->PushNumber(double(p.damage?p.damage->retiredMasks():0));return 1;} END_FUNCTION
@@ -1668,7 +1670,7 @@ GMOD_MODULE_OPEN(){
         REGISTER(SetSecondaryTuning);REGISTER(SetSpringRelativeDamping);REGISTER(SetSecondaryWater);REGISTER(SetSecondaryBuoyancy);
         REGISTER(CapturePresentationBones);
         REGISTER(HasSourceError);
-        REGISTER(GetModelAnimationDiagnostics);REGISTER(DeleteAssets);REGISTER(PropReload);REGISTER(PropDerive);REGISTER(SubmitPresentationPose);REGISTER(SubmitPresentationBatch);REGISTER(SubmitPresentationMatrixBatch);REGISTER(MarkTeleport);REGISTER(GetAlignmentProbe);REGISTER(Draw);REGISTER(RenderStatus);REGISTER(CheckRenderer);REGISTER(RenderStats);REGISTER(GetLightingState);REGISTER(SetFlashlightOverlapGuard);REGISTER(SetSoftAlpha);REGISTER(RenderFrameStats);REGISTER(SetNativeVertexCache);REGISTER(SetCompactVertices);REGISTER(SetGpuSkinning);REGISTER(SetStreamedSkinning);REGISTER(SetMergedParts);REGISTER(SetPoseSmoothing);REGISTER(GetDrawAge);REGISTER(SetupSourceLighting);REGISTER(RegisterSourceShadow);REGISTER(RemoveSourceShadow);REGISTER(SetWorkers);REGISTER(GetWorkerCapabilities);REGISTER(SetSecondaryQuality);REGISTER(SetSecondaryWaitBudget);REGISTER(SetSecondaryMidphase);REGISTER(SetSecondarySleep);REGISTER(SetRenderSuspended);REGISTER(SetInstanceMaterials);REGISTER(DrawInstance);REGISTER(SetSecondaryBroadphase);REGISTER(PrepareFrame);REGISTER(LifeVersion);REGISTER(SetLife);REGISTER(LifeBody);REGISTER(LifeMood);REGISTER(LifeTemper);REGISTER(LifeGaze);REGISTER(LifeGazeSelf);REGISTER(LifeEvent);REGISTER(LifeSpeak);REGISTER(LifeHands);REGISTER(LifeReach);REGISTER(LifeBreath);REGISTER(LifePose);REGISTER(LifeInfo);REGISTER(LifeSettings);REGISTER(LifeView);REGISTER(SetWet);REGISTER(WetSettings);REGISTER(WetTouch);REGISTER(LifeMouth);REGISTER(SetHands);REGISTER(GetHandsInfo);REGISTER(SetHandsEnvironment);REGISTER(SetHandsProps);REGISTER(HandsMissingMeshes);REGISTER(HandsSetMesh);REGISTER(HandsLoadMap);REGISTER(HandsMapState);REGISTER(HandsFrameStats);REGISTER(HandsStaticProps);REGISTER(PruneRenderCache);REGISTER(DamageAvailable);REGISTER(DamageHit);REGISTER(DamageProbe);REGISTER(DamageClear);REGISTER(DamageRebuild);REGISTER(DamageCollect);REGISTER(DamagePrepare);REGISTER(DamageBeneath);REGISTER(DamageParts);REGISTER(DamageInfo);REGISTER(DamageStats);REGISTER(StartMainThreadSampling);REGISTER(ReadMainThreadSamples);REGISTER(CreateEditorPreview);REGISTER(DestroyEditorPreview);REGISTER(GetEditorPreviewBounds);REGISTER(DrawEditorPreview);REGISTER(GetMaterialMesh);REGISTER(GetMaterialPositions);REGISTER(SeparatorMesh);REGISTER(PropFromMesh);REGISTER(CreatePreview);REGISTER(ClearPreview);REGISTER(DrawPreview);
+        REGISTER(GetModelAnimationDiagnostics);REGISTER(DeleteAssets);REGISTER(PropReload);REGISTER(PropDerive);REGISTER(SubmitPresentationPose);REGISTER(SubmitPresentationBatch);REGISTER(SubmitPresentationMatrixBatch);REGISTER(MarkTeleport);REGISTER(GetAlignmentProbe);REGISTER(Draw);REGISTER(RenderStatus);REGISTER(CheckRenderer);REGISTER(RenderStats);REGISTER(GetLightingState);REGISTER(SetFlashlightOverlapGuard);REGISTER(SetSoftAlpha);REGISTER(RenderFrameStats);REGISTER(SetNativeVertexCache);REGISTER(SetCompactVertices);REGISTER(SetGpuSkinning);REGISTER(SetStreamedSkinning);REGISTER(SetMergedParts);REGISTER(SetPoseSmoothing);REGISTER(GetDrawAge);REGISTER(SetupSourceLighting);REGISTER(RegisterSourceShadow);REGISTER(RemoveSourceShadow);REGISTER(SetWorkers);REGISTER(GetWorkerCapabilities);REGISTER(SetSecondaryQuality);REGISTER(SetSecondaryWaitBudget);REGISTER(SetSecondaryMidphase);REGISTER(SetSecondarySleep);REGISTER(SetRenderSuspended);REGISTER(SetInstanceMaterials);REGISTER(DrawInstance);REGISTER(SetSecondaryBroadphase);REGISTER(PrepareFrame);REGISTER(LifeVersion);REGISTER(SetLife);REGISTER(LifeBody);REGISTER(LifeMood);REGISTER(LifeTemper);REGISTER(LifeGaze);REGISTER(LifeGazeSelf);REGISTER(LifeEvent);REGISTER(LifeSpeak);REGISTER(LifeHands);REGISTER(LifeReach);REGISTER(LifeBreath);REGISTER(LifePose);REGISTER(LifeInfo);REGISTER(LifeSettings);REGISTER(LifeView);REGISTER(SetWet);REGISTER(WetSettings);REGISTER(WetTouch);REGISTER(LifeMouth);REGISTER(SetHands);REGISTER(GetHandsInfo);REGISTER(SetHandsEnvironment);REGISTER(SetHandsProps);REGISTER(HandsMissingMeshes);REGISTER(HandsSetMesh);REGISTER(HandsLoadMap);REGISTER(HandsMapState);REGISTER(HandsFrameStats);REGISTER(HandsStaticProps);REGISTER(PruneRenderCache);REGISTER(DamageAvailable);REGISTER(DamageRenderer);REGISTER(DamageHit);REGISTER(DamageProbe);REGISTER(DamageClear);REGISTER(DamageRebuild);REGISTER(DamageCollect);REGISTER(DamagePrepare);REGISTER(DamageBeneath);REGISTER(DamageParts);REGISTER(DamageInfo);REGISTER(DamageStats);REGISTER(StartMainThreadSampling);REGISTER(ReadMainThreadSamples);REGISTER(CreateEditorPreview);REGISTER(DestroyEditorPreview);REGISTER(GetEditorPreviewBounds);REGISTER(DrawEditorPreview);REGISTER(GetMaterialMesh);REGISTER(GetMaterialPositions);REGISTER(SeparatorMesh);REGISTER(PropFromMesh);REGISTER(CreatePreview);REGISTER(ClearPreview);REGISTER(DrawPreview);
         REGISTER(FileAccessInfo);REGISTER(FileAccessPick);REGISTER(FileAccessRequest);REGISTER(FileAccessPoll);REGISTER(FileAccessRead);REGISTER(FileAccessPollRead);REGISTER(FileAccessList);REGISTER(FileAccessPollList);REGISTER(FileAccessRelease);REGISTER(FileAccessCancel);REGISTER(FileAccessGrants);REGISTER(FileAccessRevoke);REGISTER(FileAccessSetEnabled);
 #endif
 #ifndef MMDHL_SERVER

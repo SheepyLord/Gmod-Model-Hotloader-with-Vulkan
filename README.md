@@ -2,7 +2,7 @@
 
 Import characters and props while the game is running. Open **Q → External Models** to turn a character into a ragdoll, NPC or player model, or place a static prop. You can use the normal game renderer or the optional Vulkan renderer.
 
-[Workshop add-on](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) · [Native downloads](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/latest) · [What's new in 2.4.0](ReleaseNote.md) · [Preview video](https://www.youtube.com/watch?v=IvpritG_aKQ)
+[Workshop add-on](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) · [Native downloads](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/latest) · [What's new in 2.4.1](ReleaseNote.md) · [Preview video](https://www.youtube.com/watch?v=IvpritG_aKQ)
 
 ## Install and use
 
@@ -22,11 +22,11 @@ Windows needs the Microsoft Visual C++ x64 Redistributable. The ZIP places `mmdh
 
 ### If you also use RTX Remix
 
-**Keep both subscriptions and the standalone 2.4.0 files.** Install the Windows `opengl-remix` package once. On a start with [RTX Remix for Garry's Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3829070317) active, its bundled Hotloader handles characters, tools and sounds. Disable RTX or remove the RTX package and restart. The standalone Hotloader resumes automatically, using the same models and settings.
+**Keep both subscriptions and the standalone 2.4.1 files.** Install the Windows `opengl-remix` package once. On a start with [RTX Remix for Garry's Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3829070317) active, its bundled Hotloader handles characters, tools and sounds. Disable RTX or remove the RTX package and restart. The standalone Hotloader resumes automatically, using the same models and settings.
 
-If you only play with RTX, its package already supplies the Hotloader. If an older standalone installation was displaced by RTX, install the full standalone 2.4.0 ZIP once to get the separate files. Copying a loose add-on into `garrysmod/addons` can override Workshop updates.
+If you only play with RTX, its package already supplies the Hotloader. If an older standalone installation was displaced by RTX, install the full standalone 2.4.1 ZIP once to get the separate files. Copying a loose add-on into `garrysmod/addons` can override Workshop updates.
 
-**Upgrading from 2.3.0 with RTX.** If RTX says that `bin/win64/mmdhl_runtime_win64.dll` belongs to 2.3.0, close the game and make sure you have installed the complete 2.4.0 Windows `opengl-remix` ZIP. Move only that old DLL outside the game as a backup. Keep the new `mmdhl_vanilla` files and everything in `garrysmod/lua/bin` in place. Restart the game.
+**Upgrading from 2.3.0 with RTX.** If RTX says that `bin/win64/mmdhl_runtime_win64.dll` belongs to 2.3.0, close the game and make sure you have installed the complete 2.4.1 Windows `opengl-remix` ZIP. Move only that old DLL outside the game as a backup. Keep the new `mmdhl_vanilla` files and everything in `garrysmod/lua/bin` in place. Restart the game.
 
 ### Troubleshooting
 
@@ -39,7 +39,7 @@ If you only play with RTX, its package already supplies the Hotloader. If an old
 - Under **Physics & Performance → Life and Feelings**, choose a voice, change facial reactions or adjust breathing. Right-click a spawned ragdoll to bring it to life. The host can change movement and recovery under **Dynamic Active Ragdoll**.
 - **Mesh Separator** lets you select part of a model in an editor and place it from **Static Props**. The original model stays intact.
 - Face Poser captures the visible expression. **Resume live expressions** hands it back to the character.
-- RTX material effects such as bullet-hole masks require the Remix renderer. The character, voice, physics and library features work without it.
+- Under **Physics & Performance → Bullet holes**, choose which characters and clothing can tear. Shots and blasts work in vanilla, including Vulkan. [How bullet holes work across editions](docs/BULLET_HOLES.md).
 
 <img width="3840" height="2160" alt="Model Hotloader in Garry’s Mod" src="https://github.com/user-attachments/assets/7d783459-ea74-42f5-a42b-1914ca347b0e" />
 

@@ -553,7 +553,7 @@ void paint(const Surface& s, const ChunkIndex& index, const BoneMap& bones, cons
     paint(s, posed, ray, o, hit, masks);
 }
 
-void paint(const Surface& s, PosedChunks& posed, const Ray& ray, const Options& o, HitResult& hit, const std::function<MaskImage&(unsigned part)>& masks) {
+void paint(const Surface& s, PosedChunks& posed, const Ray& ray, const Options& o, HitResult& hit, const std::function<MaskImage&(unsigned part)>& masks, bool raster) {
     const Cut cut = cutOf(ray, o, hit);
     if (cut.s1 < cut.s0) return;
     const float radius = cut.radius, fray = cut.fray, fringe = cut.fringe, reach = cut.reach, s0 = cut.s0, s1 = cut.s1;
@@ -593,6 +593,24 @@ void paint(const Surface& s, PosedChunks& posed, const Ray& ray, const Options& 
     };
     // Nothing is cut or darkened past the widest edge and what lies around it; everything within the narrowest is gone.
     const float widest = radius * (1 + fray), narrowest = radius * (1 - fray);
+    // Sample the same seeded frayed outline for the Source mesh. The original
+    // resolution setting selects the contour detail without allocating a texture.
+    std::shared_ptr<mesh::Brush> brush;
+    std::map<unsigned,mesh::Stroke> strokes;
+    size_t projected = 0;
+    if (raster) {
+        brush = std::make_shared<mesh::Brush>();
+        const unsigned steps = o.maskSize >= 2048 ? 64u : o.maskSize >= 1024 ? 48u : 32u;
+        brush->start = s0; brush->end = s1; brush->reach = reach;
+        brush->core = narrowest * std::cos(twoPi / (2*steps));
+        brush->setRim(fringe,darkness);
+        for (unsigned i=0; i<steps; ++i) {
+            const float angle = twoPi * float(i) / float(steps);
+            const float x = std::cos(angle), y = i == steps/2 ? 0.f : std::sin(angle);
+            brush->ring.push_back({x,y,edgeRadius(x,y)});
+        }
+        brush->ring.push_back(brush->ring.front());
+    }
     auto byte = [](float v) { return uint8_t(v * 255.f + .5f); };
     auto ease = [](float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); };
     const uint8_t gone = fringe > 0 ? byte(darkness) : uint8_t(255);
@@ -625,6 +643,18 @@ void paint(const Surface& s, PosedChunks& posed, const Ray& ray, const Options& 
         if (middle.along < s0 - sphere || middle.along > s1 + sphere || middle.square > (reach + sphere) * (reach + sphere)) return;
         hit.trianglesTested++;
         const Where wa = where(a), wb = where(b), wc = where(c);
+        if (raster) {
+            if (projected >= mesh::Budget::MaxFaces) return;
+            if (std::min({wa.along,wb.along,wc.along}) > s1 || std::max({wa.along,wb.along,wc.along}) < s0 ||
+                std::min({wa.x,wb.x,wc.x}) > reach || std::max({wa.x,wb.x,wc.x}) < -reach ||
+                std::min({wa.y,wb.y,wc.y}) > reach || std::max({wa.y,wb.y,wc.y}) < -reach) return;
+            auto& stroke = strokes[unsigned(part)];
+            stroke.brush = brush;
+            auto point = [](const Where& w) { return mesh::Axis{w.x,w.y,w.along}; };
+            stroke.faces.push_back({t,{point(wa),point(wb),point(wc)}});
+            ++projected;
+            return;
+        }
         // Damaged when a corner, an edge's middle or the centre lies within the shot's reach, or a texel was painted.
         bool damaged = false;
         for (const Where& w : {wa, wb, wc, where((a + b) * .5f), where((b + c) * .5f), where((c + a) * .5f), middle})
@@ -692,6 +722,12 @@ void paint(const Surface& s, PosedChunks& posed, const Ray& ray, const Options& 
         }
         if (damaged) { ask.triangles.push_back(t); hit.trianglesPainted++; }
     });
+    for (auto& [part, stroke] : strokes) {
+        PartHit p;
+        p.part = part;
+        p.stroke = std::move(stroke);
+        hit.painted.push_back(std::move(p));
+    }
     for (auto& [part, ask] : asked) {
         for (const Beside& b : ask.beside) {
             if (ask.sheet.own[b.at]) continue;
@@ -1129,7 +1165,9 @@ Json clothOf(const InstanceView& v, const Ray& ray, const Options& options, cons
     for (int n : {ClothCut, int(std::lround(first)), int(std::lround(depth)), began ? hit.tearPart : -1, ruleOf(options), flags, int(reach), int(behind)}) out.push_back(n);
     std::vector<float> share(p.bones.size(), 0.f);
     for (const auto& part : hit.painted) {
-        if (part.stamp.empty()) continue;
+        // Standalone strokes have no mask texels. Their impact bones still
+        // belong in the shared save, or replay sees an empty, complete pose.
+        if (part.stamp.empty() && part.stroke.faces.empty()) continue;
         for (uint32_t t : part.triangles) for (size_t k = 0; k < 3; ++k) {
             const unsigned i = v.surface.indices[size_t(t) * 3 + k];
             if (i >= m.vertices.size()) continue;
@@ -1393,7 +1431,8 @@ void InstanceDamage::collect(bool all) {
 
 size_t InstanceDamage::bytes() const {
     size_t total = 0;
-    for (const auto& p : parts) total += p.image.pixels.size() + p.image.covered.size() + (p.triangles ? p.triangles->size() : 0);
+    for (const auto& p : parts) total += p.image.pixels.size() + p.image.covered.size() + (p.triangles ? p.triangles->size() : 0)
+        + p.opens.size() + (p.layer ? p.layer->bytes() : 0);
     return total;
 }
 
@@ -1515,8 +1554,9 @@ void InstanceDamage::look(const InstanceView& v, const HitResult& hit) {
 void InstanceDamage::publish() {
     if (parts.empty()) { state.reset(); return; }
     auto next = std::make_shared<DrawState>();
+    const auto source=sourceModel.lock();
     for (const auto& p : parts) {
-        if (!p.mask) continue;
+        if (!p.mask && !p.layer) continue;
         DrawState::Part out;
         out.part = p.part; out.mask = p.mask; out.revision = p.revision;
         // The render thread keeps the list it was given: each revision gets its own copy.
@@ -1534,7 +1574,12 @@ void InstanceDamage::publish() {
             }
             if (any) out.beneath = std::make_shared<const std::vector<uint8_t>>(std::move(beneath));
         }
-        if (out.beneath && !darkness) darkness = darkMask();
+        if (p.layer) {
+            const std::span<const unsigned> indices=source?std::span<const unsigned>(source->indices):std::span<const unsigned>{};
+            const std::span<const uint8_t> lining=out.beneath?std::span<const uint8_t>(*out.beneath):std::span<const uint8_t>{};
+            out.geometry=same?before->geometry:std::make_shared<const mesh::Geometry>(*p.layer,indices,p.first,lining);
+        }
+        if (!raster && out.beneath && !darkness) darkness = darkMask();
         next->parts.push_back(std::move(out));
     }
     next->inset = inset;
@@ -1560,7 +1605,6 @@ double since(std::chrono::steady_clock::time_point started) {
 }
 
 Json InstanceDamage::hit(Instance& instance, const Ray& ray, const Options& options, const Earlier* earlier) {
-    needMasks();
     const auto started = std::chrono::steady_clock::now();
     auto v = view(instance, &options);
     v.posing = posing(instance);
@@ -1570,7 +1614,8 @@ Json InstanceDamage::hit(Instance& instance, const Ray& ray, const Options& opti
 }
 
 Json InstanceDamage::hit(const InstanceView& v, const Ray& ray, const Options& given, const Earlier* earlier) {
-    needMasks();
+    if (!raster) needMasks();
+    else sourceModel=v.model;
     collect(false);
     // The depth is a person's: layers lie as much further apart on a character as it is larger.
     Options options = given;
@@ -1602,20 +1647,23 @@ Json InstanceDamage::hit(const InstanceView& v, const Ray& ray, const Options& g
 
 size_t InstanceDamage::Shot::bytes() const {
     size_t total = sizeof(Shot);
-    for (const auto& s : stamps) total += sizeof(Stamp) + s.texels.size() * sizeof(Texel) + s.triangles.size() * sizeof(uint32_t);
+    for (const auto& s : stamps) {
+        total += sizeof(Stamp) + s.texels.size() * sizeof(Texel) + s.triangles.size() * sizeof(uint32_t);
+        if (s.stroke.brush) total += s.stroke.faces.capacity()*sizeof(mesh::Projected) + s.stroke.brush->ring.capacity()*sizeof(mesh::Brush::Edge);
+    }
     return total;
 }
 
-// Keeps what a shot painted, for rebuild(); 0 for one that changed no texel.
+// Retain the actual projected cuts or painted texels, not a reference to the current pose.
 uint64_t InstanceDamage::remember(HitResult& hit) {
-    if (std::none_of(hit.painted.begin(), hit.painted.end(), [](const PartHit& p) { return p.texels > 0; })) return 0;
+    if (std::none_of(hit.painted.begin(), hit.painted.end(), [](const PartHit& p) { return p.texels > 0 || !p.stroke.faces.empty(); })) return 0;
     Shot shot;
     shot.id = ++lastShot;
     for (auto& p : hit.painted) {
         auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& q) { return q.part == p.part; });
         if (part == parts.end() || (p.stamp.empty() && p.triangles.empty())) continue;
         for (auto& t : p.triangles) t -= part->first;
-        shot.stamps.push_back({p.part, part->image.size, std::move(p.stamp), std::move(p.triangles)});
+        shot.stamps.push_back({p.part, part->image.size, std::move(p.stamp), std::move(p.triangles), std::move(p.stroke)});
     }
     shotBytes += shot.bytes();
     shots.push_back(std::move(shot));
@@ -1650,7 +1698,7 @@ std::string InstanceDamage::upload(const Part& p, const Rect& rect) const {
 }
 
 Json InstanceDamage::rebuild(const std::vector<uint64_t>& keep) {
-    needMasks();
+    if (!raster) needMasks();
     const auto& api = maskApi();
     const auto started = std::chrono::steady_clock::now();
     collect(false);
@@ -1668,6 +1716,7 @@ Json InstanceDamage::rebuild(const std::vector<uint64_t>& keep) {
     std::map<unsigned, Rect> touched;
     std::set<unsigned> refused;
     Json errors = Json::array();
+    mesh::Budget budget;
     for (const auto& shot : shots) for (const auto& stamp : shot.stamps) {
         if (refused.contains(stamp.part)) continue;
         auto it = std::find_if(parts.begin(), parts.end(), [&](const Part& p) { return p.part == stamp.part; });
@@ -1679,7 +1728,8 @@ Json InstanceDamage::rebuild(const std::vector<uint64_t>& keep) {
             p.part = stamp.part;
             p.first = before->first;
             p.grain = before->grain;
-            if (int r = api.create(stamp.size * p.grain, nullptr, 0, &p.mask); r != RTXMASK_OK || !p.mask) {
+            if (raster) p.layer = std::make_unique<mesh::Layer>();
+            else if (int r = api.create(stamp.size * p.grain, nullptr, 0, &p.mask); r != RTXMASK_OK || !p.mask) {
                 // The part keeps the mask it has, with every hole in it, until the next rebuild.
                 refused.insert(stamp.part);
                 errors.push_back("the runtime refused a mask (" + std::to_string(r) + ")");
@@ -1697,6 +1747,15 @@ Json InstanceDamage::rebuild(const std::vector<uint64_t>& keep) {
             it = std::prev(parts.end());
         }
         if (it->image.size != stamp.size) continue;
+        if (raster) {
+            budget.work=0;
+            const auto used=mesh::cut(*it->layer,stamp.stroke,budget);
+            for (size_t i=0;i<used.size();++i) if (used[i]) {
+                const auto t=stamp.stroke.faces[i].triangle;
+                if (t>=it->first && t-it->first<it->triangles->size()) (*it->triangles)[t-it->first]=1;
+            }
+            continue;
+        }
         Rect& rect = touched[stamp.part];
         for (const Texel& t : stamp.texels) {
             uint8_t* texel = &it->image.pixels[size_t(t.at) * 4];
@@ -1709,12 +1768,60 @@ Json InstanceDamage::rebuild(const std::vector<uint64_t>& keep) {
         for (uint32_t t : stamp.triangles) if (t < it->triangles->size()) (*it->triangles)[t] = 1;
     }
     // Each part's touched rectangle goes to the runtime once.
-    for (const auto& p : parts) if (auto why = upload(p, touched[p.part]); !why.empty()) errors.push_back(why);
+    if (raster) {
+        if (budget.full) errors.push_back("the character's bullet hole geometry limit was reached");
+        std::erase_if(parts,[](const Part& p){return p.layer->faces.empty();});
+    } else for (const auto& p : parts) if (auto why = upload(p, touched[p.part]); !why.empty()) errors.push_back(why);
     publish();
     // The old masks may still be named by draws already queued: destroyed a moment later.
     const auto now = std::chrono::steady_clock::now();
     for (const auto& p : old) if (p.mask) retired.push_back({p.mask, now});
     return {{"shots", shots.size()}, {"parts", parts.size()}, {"retired", retired.size()}, {"errors", errors}, {"ms", since(started)}};
+}
+
+void InstanceDamage::clip(const Surface& surface, HitResult& hit, std::string& failure) {
+    mesh::Budget budget;
+    for (const auto& p:parts) {
+        budget.faces += p.layer->faces.size();
+        budget.pieces += p.layer->pieces;
+        budget.edges += p.layer->edges;
+    }
+    for (auto& h:hit.painted) {
+        auto it=std::find_if(parts.begin(),parts.end(),[&](const Part& p){return h.part==p.part;});
+        const bool fresh=it==parts.end();
+        if (fresh && (parts.size()>=MaxPartsPerInstance || h.part>=surface.parts.size())) {
+            failure="too many damaged parts on this character";
+            continue;
+        }
+        const auto [start,count]=surface.parts[h.part];
+        const uint32_t first=start/3, triangles=count/3;
+        if (fresh && bytes()+size_t(triangles)*2>MaxBytesPerInstance) {
+            failure="too much damage memory on this character";
+            continue;
+        }
+        auto layer=fresh ? std::make_unique<mesh::Layer>() : nullptr;
+        auto& editing=fresh ? *layer : *it->layer;
+        auto& faces=h.stroke.faces;
+        const auto used=mesh::cut(editing,h.stroke,budget);
+        size_t kept=0;
+        for (size_t i=0;i<faces.size();++i) if (used[i]) {
+            h.triangles.push_back(faces[i].triangle);
+            faces[kept++]=faces[i];
+        }
+        faces.resize(kept);
+        if (faces.empty()) continue;
+        hit.trianglesPainted += unsigned(faces.size());
+        if (fresh) {
+            Part p;
+            p.part=h.part;
+            p.first=first;
+            p.layer=std::move(layer);
+            p.triangles=std::make_shared<std::vector<uint8_t>>(triangles,0);
+            parts.push_back(std::move(p));
+        }
+    }
+    if (budget.full) failure="the character's bullet hole geometry limit was reached";
+    std::erase_if(hit.painted,[](const PartHit& p){return p.triangles.empty();});
 }
 
 Json InstanceDamage::apply(const InstanceView& v, const Ray& ray, const Options& options, PosedTrace* posed) {
@@ -1773,7 +1880,8 @@ Json InstanceDamage::apply(const InstanceView& v, const Ray& ray, const Options&
             parts.push_back(std::move(p));
             made.push_back(part);
             return parts.back().image;
-        });
+        }, raster);
+        if (raster) clip(mesh,h,failure);
         struct Done { const PartHit* hit; unsigned added; };
         std::vector<Done> done;
         for (const auto& ph : h.painted) {
@@ -1787,8 +1895,8 @@ Json InstanceDamage::apply(const InstanceView& v, const Ray& ray, const Options&
                 auto& flag = (*p->triangles)[t - first];
                 if (!flag) { flag = 1; added++; }
             }
-            if (added) p->revision = nextRevision();
-            if (auto why = upload(*p, ph.rect); !why.empty()) failure = why;
+            if (added || raster) p->revision = nextRevision();
+            if (!raster) if (auto why = upload(*p, ph.rect); !why.empty()) failure = why;
             done.push_back({&ph, added});
         }
         const auto asking = std::chrono::steady_clock::now();
@@ -1811,7 +1919,7 @@ Json InstanceDamage::apply(const InstanceView& v, const Ray& ray, const Options&
             if (!p) continue;
             unsigned damaged = 0;
             for (auto flag : *p->triangles) damaged += flag;
-            painted.push_back({{"part", ph.part}, {"name", partName(ph.part)}, {"texels", ph.texels}, {"added", d.added},
+            painted.push_back({{"part", ph.part}, {"name", partName(ph.part)}, {"texels", ph.texels}, {"cutFaces", ph.stroke.faces.size()}, {"added", d.added},
                                {"damaged", damaged}, {"triangles", p->triangles->size()},
                                {"rect", {ph.rect.x0, ph.rect.y0, ph.rect.x1, ph.rect.y1}}, {"grain", p->grain}});
         }
@@ -1823,6 +1931,7 @@ Json InstanceDamage::apply(const InstanceView& v, const Ray& ray, const Options&
         out["tearable"] = h.part >= 0 && (v.surface.tearableParts.empty() || (size_t(h.part) < v.surface.tearableParts.size() && v.surface.tearableParts[size_t(h.part)]));
         if (h.tear && h.tearT - h.t <= std::max(options.through, 0.f)) { out["tearT"] = h.tearT; out["tearPart"] = h.tearPart; out["tearName"] = partName(size_t(h.tearPart)); }
         out["painted"] = painted;
+        out["renderer"] = raster ? "mesh" : "remix";
         // Seen as it happens: this game's word on the shot, for whoever paints it later.
         if (!posed && v.posing) out["cloth"] = clothOf(v, ray, options, h, !failure.empty());
         if (const uint64_t id = remember(h)) out["shot"] = id;
@@ -1842,7 +1951,8 @@ Json InstanceDamage::info(const std::vector<std::string>& partNames) const {
         for (auto flag : *p.triangles) damaged += flag;
         for (size_t t = 0; t < p.opens.size(); ++t) if ((*p.triangles)[t]) { skin += p.opens[t] == uint8_t(Beneath::Hollow); dark += p.opens[t] == uint8_t(Beneath::Shell); }
         list.push_back({{"part", p.part}, {"name", p.part < partNames.size() ? partNames[p.part] : std::string()}, {"mask", p.mask},
-                        {"size", p.image.size * p.grain}, {"grain", p.grain}, {"damaged", damaged}, {"triangles", p.triangles->size()}, {"revision", p.revision}, {"skin", skin}, {"dark", dark}});
+                        {"size", p.image.size * p.grain}, {"grain", p.grain}, {"damaged", damaged}, {"triangles", p.triangles->size()}, {"revision", p.revision}, {"skin", skin}, {"dark", dark},
+                        {"pieces", p.layer ? p.layer->pieces : 0}, {"renderer", raster ? "mesh" : "remix"}});
     }
     return {{"parts", list}, {"bytes", bytes()}, {"retired", retired.size()}, {"shots", shots.size()}, {"shotBytes", shotBytes}};
 }

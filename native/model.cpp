@@ -1079,6 +1079,12 @@ void Instance::publish(double t){
             store(result->vertices[i],p.x(),p.y(),p.z(),q.x(),q.y(),q.z(),r.x(),r.y(),r.z(),bounds);};
         const auto& subset=plan->cpuVertices;size_t chunks=(subset.size()+2047)/2048;std::vector<Bounds> bounds(chunks+1);
         parallelFor(chunks,1,[&](size_t begin,size_t end){for(size_t c=begin;c<end;c++)for(size_t k=c*2048;k<std::min(subset.size(),(c+1)*2048);k++){size_t i=subset[k];if(plan->cpuVertex[i])deformScalar(i,bounds[c]);else deformReduced(i,bounds[c]);}});
+        // Only a cut's original corners need CPU positions for interpolating
+        // the rim. Use the same reduced weights as the surrounding GPU mesh.
+        if (damage) if (const auto cuts=damage->drawState()) {
+            for (const auto& p:cuts->parts) if (p.geometry) for (unsigned vertex:p.geometry->vertices)
+                if (vertex<n && !plan->cpuVertex[vertex]) deformReduced(vertex,bounds.back());
+        }
         // Every GPU-skinned position lies in the union of its bones' transformed rest boxes.
         // The boxes hold each vertex morph once; weights reach 2 (and more through
         // groups), and |sum w*offset| <= max|w| * reach, so grow by the excess.

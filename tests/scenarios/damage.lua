@@ -1098,6 +1098,30 @@ if scenario=='respawn' then
   check(D.Holes(corpse)==4,'the next life took the holes from the corpse'..(looked and ', after a look' or '')) for _,i in ipairs(cleared) do check(i~=5,'the corpse was made whole') end
  end
 end
+if scenario=='standalone' then
+ -- The same library can be opened after disabling RTX with its last
+ -- report and preset still on disk. Native capabilities select the path.
+ mmdhl.Standalone=true
+ root['user.conf']={time=7,text='rtx.graphicsPreset = 3'}
+ files['native-loader/status.json']=util.TableToJSON({activation={outcome='active',performance_tier={tier='low'}}})
+ local backend='mesh'
+ mmdhl.native={DamageHit=function() end,DamageRenderer=function() return backend end,DamageAvailable=function() return true end}
+ local D=load(false)
+ check(D.UsingMesh() and D.Available() and D.Resolution()==1024,'vanilla inherited an RTX preset')
+ set('mmdhl_damage_resolution',2048)
+ check(D.Resolution()==2048,'explicit detail ignored')
+ backend='remix'
+ check(not D.UsingMesh() and D.Resolution()==2048,'explicit detail lost on an RTX start')
+ set('mmdhl_damage_resolution',0)
+ check(D.Resolution()==512,'RTX no longer uses its preset')
+ backend='mesh'
+ check(D.Resolution()==1024,'cached RTX detail after returning to vanilla')
+ mmdhl.native.DamageRenderer=nil
+ mmdhl.native.DamageAvailable=function() return false end
+ check(not D.Available() and not D.Showing(),'old module offered unsupported holes')
+ mmdhl.native.DamageAvailable=nil
+ check(not D.Available(),'missing capability query')
+end
 if scenario=='resolution' then
  -- How fine holes are: the player's own choice, or, left alone, what goes with their graphics preset.
  local D

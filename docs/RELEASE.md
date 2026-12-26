@@ -1,6 +1,6 @@
 # Standalone release procedure
 
-Model Hotloader 2.4.0 has three distribution components. See the [port review and validation results](VALIDATION_240.md).
+Model Hotloader 2.4.1 has three distribution components. See the [2.4.0 port review](VALIDATION_240.md) and the [2.4.1 bullet hole checks](BULLET_HOLES.md).
 
 | Component | Where it goes | What it contains |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ModelHotloader VERSION 2.4.0 LANGUAGES C CXX)
+project(ModelHotloader VERSION 2.4.1 LANGUAGES C CXX)
 # win64: Windows x64. linux64: Linux x86-64 (Garry's Mod's x86-64 branch; the default
 # branch is 32-bit on Linux, which Model Hotloader does not support).
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -9,7 +9,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
 else()
   message(FATAL_ERROR "Model Hotloader requires Windows x64 or Linux x86-64")
 endif()
-set(MMDHL_RELEASE "2.4.0" CACHE STRING "Immutable native release label")
+set(MMDHL_RELEASE "2.4.1" CACHE STRING "Immutable native release label")
 execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE MMDHL_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE)
 if(NOT MMDHL_COMMIT)
   set(MMDHL_COMMIT "source")
@@ -104,8 +104,12 @@ target_link_libraries(nanoem_physics PUBLIC nanoem_core BulletSoftBody BulletDyn
 # symbols are not among the runtime's exported ones and it keeps its own warning level.
 add_library(mmdhl_lzma STATIC native/hands/lzma/LzmaDec.c)
 set_target_properties(mmdhl_lzma PROPERTIES POSITION_INDEPENDENT_CODE ON)
-add_library(mmd_runtime SHARED native/installation.cpp native/compatibility.cpp native/compute_probe.cpp native/compute_solver.cpp vendor/bullet/src/clew/clew.c native/broadphase.cpp native/jobs.cpp native/naming.cpp native/model.cpp native/skin_stream.cpp native/life.cpp native/life_face.cpp native/life_anatomy.cpp native/wet.cpp native/physics.cpp native/assets.cpp native/rig.cpp native/rig_animation.cpp native/rig_geometry.cpp native/sharing.cpp native/packages.cpp native/model_notes.cpp native/scene_share.cpp native/fitter.cpp native/secondary.cpp native/secondary_quality.cpp native/scene.cpp native/spring_bones.cpp native/vrm.cpp native/pmx_writer.cpp native/humanoid_map.cpp native/import_error.cpp native/physics_profile.cpp native/file_access.cpp native/picked_models.cpp native/dependency_scope.cpp native/cache_png.cpp native/hands/hand_model.cpp native/hands/solver.cpp native/hands/system.cpp native/hands/map.cpp native/hands/bvh.cpp native/damage.cpp native/damage_body.cpp native/damage_skin.cpp)
+add_library(mmd_runtime SHARED native/installation.cpp native/compatibility.cpp native/compute_probe.cpp native/compute_solver.cpp vendor/bullet/src/clew/clew.c native/broadphase.cpp native/jobs.cpp native/naming.cpp native/model.cpp native/skin_stream.cpp native/life.cpp native/life_face.cpp native/life_anatomy.cpp native/wet.cpp native/physics.cpp native/assets.cpp native/rig.cpp native/rig_animation.cpp native/rig_geometry.cpp native/sharing.cpp native/packages.cpp native/model_notes.cpp native/scene_share.cpp native/fitter.cpp native/secondary.cpp native/secondary_quality.cpp native/scene.cpp native/spring_bones.cpp native/vrm.cpp native/pmx_writer.cpp native/humanoid_map.cpp native/import_error.cpp native/physics_profile.cpp native/file_access.cpp native/picked_models.cpp native/dependency_scope.cpp native/cache_png.cpp native/hands/hand_model.cpp native/hands/solver.cpp native/hands/system.cpp native/hands/map.cpp native/hands/bvh.cpp native/damage.cpp native/damage_mesh.cpp native/damage_body.cpp native/damage_skin.cpp)
 target_sources(mmd_runtime PRIVATE native/pictures.cpp)
+# Use the polygon libraries from the existing pinned checkout. No importer
+# runs in the game. Clipper merges impacts and earcut triangulates each band.
+target_sources(mmd_runtime PRIVATE vendor/assimp/contrib/clipper/clipper.cpp)
+target_include_directories(mmd_runtime PRIVATE vendor/assimp/contrib/clipper vendor/assimp/contrib/earcut-hpp)
 set_target_properties(mmd_runtime PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON OUTPUT_NAME ${MMDHL_MODULE}_runtime_${MMDHL_PLATFORM})
 target_include_directories(mmd_runtime PUBLIC native vendor/bullet/src vendor/nanoem/nanoem vendor/json/single_include PRIVATE vendor/stb vendor/glm)
 target_link_libraries(mmd_runtime PUBLIC nanoem_core nanoem_physics BulletSoftBody BulletDynamics BulletCollision LinearMath)

@@ -38,6 +38,11 @@ int main(int argc,char** argv){try{
  check(keptRanges(kept,0,18,{},0,{},subset)==0&&kept==Ranges{{0,3},{6,9}},"Subset mask alone not applied");
  check(keptRanges(kept,3,12,listed,0,owner,subset)==1&&kept==Ranges{{3,6}},"Listed triangle ids not masked");
  check(keptRanges(kept,0,9,{},3,owner,subset)==0&&kept==Ranges{{0,6}},"Implicit triangle offset not applied");
+ std::vector<uint8_t> replaced{1,0,1};
+ check(keptRanges(kept,0,18,{},0,owner,subset,replaced,3)==1&&kept==Ranges{{0,3},{12,3}},"Cuts changed the ownership of the adjacent part");
+ check(keptRanges(kept,0,18,listed,0,owner,subset,replaced,3)==1&&kept==Ranges{{3,3},{15,3}},"Skinned range drew the original under the cut");
+ check(keptRanges(kept,0,9,{},3,{},{},replaced,3)==0&&kept==Ranges{{3,3}},"Frozen draw did not omit cut faces");
+ check(keptRanges(kept,0,9,{},3,{},{})==0&&kept==Ranges{{0,9}},"Clearing a cut kept the exclusion");
  std::swap(m->indices[4],m->indices[5]);buildLightOverlaps(*m);
  check(m->lightOverlaps.empty(),"Intentional reverse-wound surface suppressed");
  std::swap(m->indices[4],m->indices[5]);m->materials.resize(2);

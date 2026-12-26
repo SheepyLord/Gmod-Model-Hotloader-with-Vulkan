@@ -1,12 +1,11 @@
-// Bullet damage on imported characters (GitHub issue 41 of the RTX package; its phase 2): a shot paints holes into a
-// damage mask per part, which the RTX Remix runtime (its rtxmask_* exports, runtime patch 0152) applies to that part's
-// damaged triangles: the mask's alpha cuts them and its colour darkens their albedo, while the material, and the PBR
-// its albedo's hash finds, stay as they are. The renderer draws a damaged part's other triangles without the mask, so
-// a sleeve that shares its texels with the other one stays whole.
+// Both renderers trace the same hit on a posed character. Source clips just the
+// triangles at the impact. RTX Remix applies an rtxmask to the affected faces.
+// Neither path edits the part's material or the model shared by other instances.
 #pragma once
 #include "runtime.hpp"
 #include "cutout.hpp"
 #include "damage_body.hpp"
+#include "damage_mesh.hpp"
 #include "rtx_damage_mask_api.h"
 #include <array>
 #include <chrono>
@@ -19,6 +18,22 @@
 #include <vector>
 
 namespace mmd::damage {
+
+// Interpolate after the three original vertices have been skinned. In
+// particular the UVs come from this frame, not the pose in the saved hit.
+inline DrawVertex interpolate(const DrawVertex& a,const DrawVertex& b,const DrawVertex& c,mesh::Point p) {
+    const float wa=1-p.b-p.c;
+    auto blend=[&](float x,float y,float z){return wa*x+p.b*y+p.c*z;};
+    DrawVertex v;
+    v.x=blend(a.x,b.x,c.x); v.y=blend(a.y,b.y,c.y); v.z=blend(a.z,b.z,c.z);
+    v.u=blend(a.u,b.u,c.u); v.v=blend(a.v,b.v,c.v);
+    v.nx=blend(a.nx,b.nx,c.nx); v.ny=blend(a.ny,b.ny,c.ny); v.nz=blend(a.nz,b.nz,c.nz);
+    v.tx=blend(a.tx,b.tx,c.tx); v.ty=blend(a.ty,b.ty,c.ty); v.tz=blend(a.tz,b.tz,c.tz);
+    v.tw=blend(a.tw,b.tw,c.tw)<0 ? -1.f : 1.f;
+    v.edge=blend(a.edge,b.edge,c.edge);
+    v.extra0=blend(a.extra0,b.extra0,c.extra0); v.extra1=blend(a.extra1,b.extra1,c.extra1);
+    return v;
+}
 
 // The runtime's damage masks (rtx_damage_mask_api.h, a byte-identical copy of the runtime's), resolved once from the
 // process's d3d9.dll; every member is null without them.
@@ -151,7 +166,13 @@ struct Rect { unsigned x0 = 0, y0 = 0, x1 = 0, y1 = 0; bool empty() const { retu
 // What one shot found and did. stamp: every texel the shot reached with the values it asked for, whether or not an
 // earlier hole had already taken more, so the hole can be put into another mask without tracing the shot again.
 struct Texel { uint32_t at = 0; uint8_t alpha = 255, shade = 255; };   // at: y * size + x
-struct PartHit { unsigned part = 0; unsigned texels = 0; Rect rect; std::vector<uint32_t> triangles; std::vector<Texel> stamp; };
+struct PartHit {
+    unsigned part = 0, texels = 0;
+    Rect rect;
+    std::vector<uint32_t> triangles;
+    std::vector<Texel> stamp;
+    mesh::Stroke stroke;
+};
 struct HitResult {
     bool hit = false;
     float t = 0;                 // along the ray, to the first drawn surface of a visible part
@@ -181,7 +202,7 @@ HitResult firstHit(const Surface&, const ChunkIndex&, const BoneMap&, const Ray&
 // (made on first use). A triangle whose texels or corners lie within the shot's reach is listed in the part's damaged
 // triangles. What it takes grows with the texels under the hole, not with how often a part repeats its texture: each texel
 // is asked for once a shot, and past four million looked at only triangles are listed.
-void paint(const Surface&, PosedChunks&, const Ray&, const Options&, HitResult& hit, const std::function<MaskImage&(unsigned part)>& masks);
+void paint(const Surface&, PosedChunks&, const Ray&, const Options&, HitResult& hit, const std::function<MaskImage&(unsigned part)>& masks, bool raster = false);
 void paint(const Surface&, const ChunkIndex&, const BoneMap&, const Ray&, const Options&, HitResult& hit,
            const std::function<MaskImage&(unsigned part)>& masks);
 // Marks the texels of an image that the part's triangles map to (MaskImage::covered). A part that repeats its texture past
@@ -238,6 +259,7 @@ struct DrawState {
         // Per triangle of the part, what is drawn beneath it: 0 nothing, Skinned where the clothing is the body, Dark inside
         // something else that is closed (null: nothing beneath any). It changes with the revision.
         std::shared_ptr<const std::vector<uint8_t>> beneath;
+        std::shared_ptr<const mesh::Geometry> geometry; // standalone only
     };
     static constexpr uint8_t Skinned = 1, Darkened = 2;
     std::vector<Part> parts;   // by part
@@ -250,12 +272,12 @@ struct DrawState {
 // An instance's damage: the masks in the runtime and their CPU copies, the damaged triangles.
 class InstanceDamage {
 public:
-    InstanceDamage() = default;
+    explicit InstanceDamage(bool useMasks = maskApi().ready()) : raster(!useMasks) {}
     InstanceDamage(const InstanceDamage&) = delete;
     InstanceDamage& operator=(const InstanceDamage&) = delete;
     ~InstanceDamage();
-    // Main thread. A shot along the ray: the first drawn surface, then the paint; the masks' changed rectangles go to
-    // the runtime. Throws when the runtime has no masks. With an earlier hit, the shot is traced on the character as it
+    // Main thread. Clip the original faces or update the runtime's mask rectangles.
+    // With an earlier hit, the shot is traced on the character as it
     // stood then; the ray, on the pose drawn now, is used only when that meets nothing or the view cannot be posed. A
     // shot that painted texels is remembered: "shot" in the result names it for rebuild().
     Json hit(Instance&, const Ray&, const Options&, const Earlier* earlier = nullptr);
@@ -284,16 +306,24 @@ private:
         MaskImage image;
         std::shared_ptr<std::vector<uint8_t>> triangles;
         std::vector<uint8_t> opens;      // per triangle: what it opens onto (Beneath), asked once it is damaged
+        std::unique_ptr<mesh::Layer> layer;
         uint64_t revision = 0;
     };
     struct Retired { uint64_t mask = 0; std::chrono::steady_clock::time_point at; };
     // A shot that painted: per part the texels it asked for (in a mask of this size) and the triangles it damaged.
     struct Shot {
-        struct Stamp { unsigned part = 0, size = 0; std::vector<Texel> texels; std::vector<uint32_t> triangles; };
+        struct Stamp {
+            unsigned part = 0, size = 0;
+            std::vector<Texel> texels;
+            std::vector<uint32_t> triangles;
+            mesh::Stroke stroke;
+        };
         uint64_t id = 0;
         std::vector<Stamp> stamps;
         size_t bytes() const;
     };
+    bool raster;
+    std::weak_ptr<const Model> sourceModel;
     std::vector<Part> parts;
     std::vector<Retired> retired;
     std::vector<Shot> shots;           // oldest first
@@ -305,6 +335,7 @@ private:
     std::shared_ptr<const uint64_t> darkness;   // the mask of DrawState::dark, one for all characters
     std::shared_ptr<const DrawState> state;
     void publish();
+    void clip(const Surface&, HitResult&, std::string& failure);
     // Asks what the triangles a shot damaged open onto, those not asked before; all of every part again when other parts
     // are visible now.
     void look(const struct InstanceView&, const HitResult&);

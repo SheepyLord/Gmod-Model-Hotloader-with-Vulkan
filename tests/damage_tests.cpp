@@ -459,13 +459,165 @@ void testMirrored() {
         CHECK(fake.masks.size() == 1);
     }
     CHECK(fake.masks.empty());
-    // Without the runtime's masks a shot is refused.
+    // The standalone renderer opens the mesh without any runtime mask.
     const MaskApi none{};
     overrideMaskApi(&none);
-    bool threw = false;
-    try { InstanceDamage x; x.hit(v, ray({0, 6, 0}, {1, 0, 0}), roundHole()); } catch (const std::exception&) { threw = true; }
-    CHECK(threw);
+    InstanceDamage standalone;
+    const auto shot=standalone.hit(v,ray({0,6,0},{1,0,0}),roundHole());
+    CHECK(shot.contains("shot") && shot.at("renderer")=="mesh");
+    const auto piece=standalone.drawState()->find(0);
+    CHECK(piece && piece->mask==0 && piece->geometry && !piece->geometry->open.empty());
+    if (piece && piece->geometry)
+        for (auto t : piece->geometry->affected) CHECK(t < 16*16*2); // UV-mirrored sleeve stays intact
     overrideMaskApi(nullptr);
+}
+
+// Sum the missing area using the very triangles the raster renderer consumes.
+// A dark spot painted on intact cloth, a missing whole face, overlapping pieces
+// or a reversed fan winding all fail these checks.
+double missing(const Mesh& m, const DrawState::Part& p) {
+    CHECK(p.geometry && !p.mask);
+    if (!p.geometry) return 0;
+    std::vector<double> covered(m.triangles());
+    for (const auto& band:p.geometry->cloth) for (const auto& tri:band) {
+        const auto& [a,b,c]=tri.corners;
+        for (auto w:tri.corners) CHECK(w.b>=-1e-6 && w.c>=-1e-6 && w.b+w.c<=1.000001f);
+        const double ratio=double(b.b-a.b)*(c.c-a.c)-double(b.c-a.c)*(c.b-a.b);
+        CHECK(ratio>=-1e-8);
+        covered.at(tri.id)+=ratio;
+    }
+    double area=0;
+    for (const auto t:p.geometry->affected) {
+        CHECK(covered.at(t)<=1.00001);
+        const auto first=m.parts[p.part].first/3;
+        CHECK(p.triangles->at(t-first)==1);
+        const auto* ids=m.indices.data()+3*t;
+        const auto a=m.rest[ids[0]],b=m.rest[ids[1]],c=m.rest[ids[2]];
+        area+=(1.-covered[t])*.5*(b-a).cross(c-a).length();
+    }
+    return area;
+}
+void testMeshHoles() {
+    const auto shot=ray({0,2,3},{1,0,0});
+    // A hole wholly inside one large triangle, crossing a diagonal, and across many
+    // small faces. Identical, degenerate UVs must not erase an unrelated face.
+    for (int steps : {1,2,16,64}) for (unsigned detail:{512u,1024u,2048u}) {
+        Mesh m;
+        plane(m,steps);
+        for (auto& v:m.vertices) v.u=v.v=0;
+        auto view=viewOf(m,m.index());
+        InstanceDamage d(false);
+        auto options=roundHole();
+        options.maskSize=detail;
+        auto hit=d.hit(view,shot,options);
+        CHECK(!hit.contains("error") && hit.contains("shot"));
+        auto original=d.drawState();
+        if (!original || !original->find(0)) { CHECK(false); continue; }
+        const auto& part=*original->find(0);
+        const double area=missing(m,part);
+        CHECK(std::abs(area-Pi)<.03);
+        CHECK(!part.geometry->cloth[0].empty() && !part.geometry->cloth[4].empty());
+        // The next shot reuses some of the same faces. The queued draw must keep the old cut.
+        auto second=d.hit(view,ray({0,3,3},{1,0,0}),options);
+        InstanceDamage alone(false);
+        alone.hit(view,ray({0,3,3},{1,0,0}),options);
+        const auto expected=missing(m,*alone.drawState()->find(0));
+        CHECK(second.contains("shot"));
+        const auto both=d.drawState();
+        CHECK(both->find(0)->revision!=part.revision);
+        CHECK(std::abs(missing(m,*both->find(0))-(4*Pi/3+std::sqrt(.75)))<.05);
+        CHECK(missing(m,part)==area);
+        // Retention must restore the overlap to the surviving shot, without the old pose.
+        for (auto& v:m.vertices) { v.x+=20; v.u+=.25f; }
+        auto result=d.rebuild({second.at("shot").get<uint64_t>()});
+        CHECK(result.at("errors").empty() && d.retiredMasks()==0);
+        const double restored=missing(m,*d.drawState()->find(0));
+        CHECK(std::abs(restored-expected)<.00001);
+        CHECK(std::abs(restored-area)<.001);
+        CHECK(d.rebuild({})["errors"].empty());
+        CHECK(!d.drawState() && d.bytes()==0 && d.retiredMasks()==0);
+        CHECK(missing(m,part)==area);
+    }
+    DrawVertex a,b,c;
+    a.x=12; b.x=14; c.x=16; a.u=.125f; b.u=.25f; c.u=.5f;
+    const auto corner=interpolate(a,b,c,{.25f,.5f});
+    CHECK(corner.x==14.5f && corner.u==.34375f);
+    Mesh m;plane(m,12);
+    auto view=viewOf(m,m.index());
+    view.surface.tearableParts[0]=0;
+    InstanceDamage d(false);
+    CHECK(!d.hit(view,shot,roundHole()).contains("shot") && !d.drawState());
+    view.surface.tearableParts[0]=1;
+    auto frayed=roundHole();
+    frayed.fray=.8f;
+    CHECK(d.hit(view,shot,frayed).contains("shot"));
+    auto first=missing(m,*d.drawState()->find(0));
+    CHECK(first>Pi && first<4);
+    d.clear();
+    CHECK(d.hit(view,shot,frayed).contains("shot"));
+    CHECK(missing(m,*d.drawState()->find(0))==first);
+    // Burst on a single coarse face, then drop the oldest overlapping hits.
+    Mesh flat;plane(flat,1);
+    auto large=viewOf(flat,flat.index());
+    InstanceDamage burst(false);
+    std::vector<uint64_t> recent;
+    for (unsigned i=0;i<64;++i) {
+        auto o=roundHole(.8f); o.fray=.35f; o.seed=17+i;
+        auto r=burst.hit(large,ray({0,3.f+.05f*i,-2},{1,0,0}),o);
+        if (r.contains("error")) { std::printf("burst reached a limit on shot %u\n",i); CHECK(false); break; }
+        if (i>=56 && r.contains("shot")) recent.push_back(r["shot"].get<uint64_t>());
+    }
+    CHECK(recent.size()==8);
+    CHECK(burst.rebuild(recent)["errors"].empty());
+    if (auto state=burst.drawState()) CHECK(missing(flat,*state->find(0))>1.9);
+}
+
+void testGrazingAndLimits() {
+    auto brush=std::make_shared<mesh::Brush>();
+    brush->start=0;brush->end=2;brush->reach=1;brush->core=.99f;
+    for (int i=0;i<32;++i) {
+        const float angle=2*Pi*i/32;
+        brush->ring.push_back({std::cos(angle),i==16?0.f:std::sin(angle),1});
+    }
+    brush->ring.push_back(brush->ring.front());
+    // The shot is exactly parallel to this face. Its projection is a line,
+    // crossing both sides of the hole, between the second corner's weights
+    // .25 and .75. No inverse exists. Half the area must remain.
+    mesh::Stroke grazing;
+    grazing.brush=brush;
+    grazing.faces.push_back({0,{mesh::Axis{-2,0,.2f},mesh::Axis{2,0,.2f},mesh::Axis{-2,0,1.8f}}});
+    mesh::Budget b;
+    mesh::Layer layer;
+    CHECK(mesh::cut(layer,grazing,b).at(0));
+    double kept=0;
+    for (const auto& piece:layer.faces.at(0).pieces) {
+        const auto& [a,p,q]=piece.corners;
+        kept+=(p.b-a.b)*(q.c-a.c)-(p.c-a.c)*(q.b-a.b);
+    }
+    CHECK(std::abs(kept-.5)<1e-5);
+    // Beyond the end of the ray the same projected outline cuts nothing.
+    auto earlier=grazing;
+    for (auto& p:earlier.faces[0].corners) p.along+=3;
+    CHECK(!mesh::cut(layer,earlier,b).at(0));
+    CHECK(b.faces==1 && b.pieces==layer.pieces && !b.full);
+    // A cap never removes an original face without its replacement.
+    mesh::Budget limited;
+    limited.pieces=mesh::Budget::MaxPieces;
+    mesh::Layer blank;
+    CHECK(!mesh::cut(blank,grazing,limited).at(0) && limited.full);
+    CHECK(blank.faces.empty() && !blank.pieces);
+    const std::vector<unsigned> indices{2,0,1,2,1,3};
+    const mesh::Geometry drawn(layer,indices,0,{});
+    CHECK(drawn.vertices==std::vector<uint32_t>({0,1,2}));
+    // With no cloth left there is nothing to skin, unless an inset layer
+    // needs the corners. Queued draws still hold the earlier fragments.
+    auto inside=grazing;
+    for (auto& p:inside.faces[0].corners) p.x=0;
+    CHECK(mesh::cut(layer,inside,b).at(0));
+    CHECK(mesh::Geometry(layer,indices,0,{}).vertices.empty());
+    const std::vector<uint8_t> lining{DrawState::Darkened};
+    CHECK(mesh::Geometry(layer,indices,0,lining).vertices==drawn.vertices);
+    CHECK(!drawn.cloth[0].empty());
 }
 
 void testUnusedMaskReleased() {
@@ -1028,6 +1180,24 @@ void testEarlierPose() {
         const Earlier e = kept(*standing, c.bone, c.point, c.direction);
         InstanceDamage live, later, before;
         const Json shot = live.hit(standing->view, {c.point - c.direction * 12, c.direction, o.length}, o);
+        // A complete saved hit omits the pose. Test the actual bytes of the
+        // compact cloth record in both directions, including a swinging part.
+        InstanceDamage vanilla(false), other(false), fromMask(false), fromMesh(true);
+        auto geometry=vanilla.hit(standing->view,{c.point-c.direction*12,c.direction,o.length},o);
+        CHECK(geometry.contains("shot") && geometry.at("cloth").size()>16);
+        Earlier byMesh,byMask;
+        readCloth(geometry.at("cloth"),byMesh);
+        readCloth(shot.at("cloth"),byMask);
+        const Ray miss{{0,0,0},{1,0,0},40};
+        auto replayed=other.hit(down->view,miss,o,&byMesh);
+        auto asMesh=fromMask.hit(down->view,miss,o,&byMask);
+        auto asMask=fromMesh.hit(down->view,miss,o,&byMesh);
+        CHECK(replayed.value("posed",false) && replayed.contains("shot"));
+        CHECK(asMesh.value("posed",false) && asMesh.contains("shot"));
+        CHECK(asMask.value("posed",false) && asMask.contains("shot"));
+        CHECK(other.drawState() && other.drawState()->find(c.part) && !other.drawState()->find(c.part)->geometry->open.empty());
+        CHECK(fromMask.drawState() && fromMask.drawState()->find(c.part) && !fromMask.drawState()->find(c.part)->geometry->open.empty());
+        CHECK(alike(live,fromMesh,c.part)>.97f);
         const Json posed = later.hit(down->view, onBone(*down, e, o.length), o, &e);
         CHECK(shot.contains("shot") && posed.contains("shot"));
         CHECK(posed.value("posed", false));
@@ -2140,6 +2310,30 @@ void testLayerBeneath() {
     const Ray shot = ray({30, 35.3f, .4f}, {-1, 0, 0}, 60), other = ray({30, 50, .4f}, {-1, 0, 0}, 60);
     Options o = roundHole();
     o.depth = 12;
+    {
+        // Even if mask exports exist, an ordinary Source start explicitly
+        // requests geometry. The outer coat opens onto the inner shirt.
+        Person p;
+        p.tube("coat",5,true);
+        p.tube("shirt",4.5f,true);
+        p.tube("skin",4,false);
+        p.shown[2]=0;
+        p.finish();
+        InstanceDamage d(false);
+        CHECK(d.hit(p.view(),shot,o).contains("shot"));
+        auto state=d.drawState();
+        CHECK(state && state->find(0) && state->find(1));
+        if (state && state->find(0) && state->find(1)) {
+            CHECK(!state->find(0)->beneath && state->find(0)->geometry);
+            CHECK(count(state->find(1),DrawState::Skinned)>0 && !state->find(1)->geometry->open.empty());
+            CHECK(!state->dark && fake.masks.empty());
+        }
+        d.clear();
+        auto single=o;
+        single.firstPartOnly=true;
+        d.hit(p.view(),shot,single);
+        CHECK(d.drawState() && d.drawState()->find(0) && !d.drawState()->find(1));
+    }
     {   // The coat's hole shows the shirt, the shirt's the skin's colour: only the shirt gets a layer, under every triangle of its hole.
         Person p;
         p.tube("coat", 5, true);
@@ -2938,6 +3132,8 @@ int main(int argc, char** argv) {
         testPlane();
         testSleeve();
         testMirrored();
+        testMeshHoles();
+        testGrazingAndLimits();
         testUnusedMaskReleased();
         testRefusedMask();
         testRevisionsNeverReturn();

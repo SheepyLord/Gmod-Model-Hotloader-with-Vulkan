@@ -1,4 +1,12 @@
-# Model Hotloader 2.4.0
+# Model Hotloader 2.4.1
+
+Update the [Workshop add-on](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) and install one complete [2.4.1 native package](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/tag/2.4.1). The standalone 2.4.0 native files need this update to display bullet holes.
+
+- **Bullet holes in vanilla.** Shots and blasts tear imported characters' clothing with the normal game renderer and with Vulkan. A tear follows the moving cloth. A second character using the same model or a sleeve sharing the same texture stays intact.
+- **Switching between editions.** If you use [RTX Remix for Garry's Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3829070317), keep both subscriptions and install the Windows `opengl-remix` ZIP once. RTX starts use the bundled Hotloader. Restart with Remix off or remove the RTX package and restart to return to vanilla. Both editions read the same hit records in saves and duplicates.
+- **Controls.** Open **Q → External Models → Physics & Performance → Bullet holes**. Choose which parts can tear, adjust the hole size and ragged edge, or clear the holes. In vanilla, **Edge detail** controls the outline of new tears. An explicit detail choice also selects the matching mask resolution during RTX starts.
+
+## Model Hotloader 2.4.0
 
 **Model Hotloader 2.4.0** brings the character, physics and library changes from the RTX edition to the standalone add-on. Update the [Workshop add-on](https://steamcommunity.com/sharedfiles/filedetails/?id=3810025467) and install one complete [native package](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/tag/2.4.0). This release includes the changes previously described under 2.3.1.
 
