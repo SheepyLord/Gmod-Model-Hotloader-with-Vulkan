@@ -14,7 +14,8 @@ return util.JSONToTable([==[
     "2.1.0-native.12",
     "2.2.0",
     "2.3.0",
-    "2.4.0"
+    "2.4.0",
+    "2.4.1"
   ],
   "releases": {
     "2.1.0-native.1": {
@@ -816,8 +817,120 @@ return util.JSONToTable([==[
           "altUrl": "https://pan.baidu.com/s/1eUaJAUhnnnGpNSnvFojmwQ?pwd=lord"
         }
       }
+    },
+    "2.4.1": {
+      "api": 1,
+      "build": "e5af17c82024-20261226T025007Z",
+      "installApi": 1,
+      "platform": "win64",
+      "release": "2.4.1",
+      "files": {
+        "client": {
+          "name": "gmcl_mmdhl_vanilla_win64.dll",
+          "size": 3236352,
+          "sha256": "3f2fcbd73b2d54fb3df082eec7b2c2476dc1676233a7986d45d7cb44a1369f53"
+        },
+        "server": {
+          "name": "gmsv_mmdhl_vanilla_win64.dll",
+          "size": 1951744,
+          "sha256": "dc97a1f3857df174fcd22224e6fa69d8cbabcaa426943e1db39d34ec5e6aa1b5"
+        },
+        "runtime": {
+          "name": "mmdhl_vanilla_runtime_win64.dll",
+          "size": 12505088,
+          "sha256": "657a3f7eb48a1093a2f0c2bfc186b329e6639bddbc6631c32311cc3b272ed7e1"
+        },
+        "worker": {
+          "name": "mmdhl_vanilla_worker.exe",
+          "size": 4257792,
+          "sha256": "82aa90bd4999ba35632cfeecef70ee53450176b9a2d6f9a27d6d472ba2901dac"
+        },
+        "coacd": {
+          "name": "mmdhl_vanilla_coacd.dll",
+          "size": 6169600,
+          "sha256": "a32e801d260b774ebc723edfc05e45e179c09d0d2355592c64cbff490698e806"
+        },
+        "active": {
+          "name": "gmsv_mmdhl_active_win64.dll",
+          "size": 4426240,
+          "sha256": "17c7b4bdfe263a7813e90dde21e4be20e520c4c89fcde2895ddf9da1c40fb066"
+        }
+      },
+      "renderer": {
+        "name": "d3d9.dll",
+        "size": 4042752,
+        "sha256": "ce55638f63d8c7be3caf7932002026bc17db1ff871270b7867edb47ed304e57e",
+        "kind": "dxvk",
+        "dxvk": "v3.1.1",
+        "patches": [
+          "0001-shared-compute-queues.patch",
+          "0002-gmod-app-profile.patch"
+        ]
+      },
+      "url": "https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/tag/2.4.1",
+      "altUrl": "https://pan.baidu.com/s/1eUaJAUhnnnGpNSnvFojmwQ?pwd=lord",
+      "platforms": {
+        "linux64": {
+          "api": 1,
+          "build": "e5af17c82024-20261226T025226Z",
+          "installApi": 1,
+          "platform": "linux64",
+          "release": "2.4.1",
+          "files": {
+            "client": {
+              "name": "gmcl_mmdhl_linux64.dll",
+              "size": 2977648,
+              "sha256": "d88e90ad78e8a18e26dd993f67a102719e5c380e62d6ff5e0d65a7117992ede5"
+            },
+            "server": {
+              "name": "gmsv_mmdhl_linux64.dll",
+              "size": 2277512,
+              "sha256": "45bd031482d06e8f8cfdb70506cac52e3765c38fd5211959634f0f23fdd4c00e"
+            },
+            "runtime": {
+              "name": "libmmdhl_runtime_linux64.so",
+              "size": 16932160,
+              "sha256": "98162a917c44c3f0125c9f6f906a0b0db8a0e2fc5f282fd9a6f629f5f16d8c5b"
+            },
+            "worker": {
+              "name": "mmdhl_worker_linux64",
+              "size": 6054968,
+              "sha256": "d8b5d562eceefe4c72b3e467027fbd00da739f2385945669183b78494bcb93eb"
+            },
+            "coacd": {
+              "name": "lib_coacd.so",
+              "size": 12995121,
+              "sha256": "cfcbdf058982e3b2e6d91c98915352a32d43988992471655f9de4639b3698be8"
+            },
+            "active": {
+              "name": "gmsv_mmdhl_active_linux64.dll",
+              "size": 5396256,
+              "sha256": "2435cdbe558266af89c31dcc1ffae442f773cc47b2bb87d37cf8ed40d474fcaa"
+            }
+          },
+          "renderer": {
+            "name": "libtogl_client.so",
+            "size": 470016,
+            "sha256": "a7a7d11b8fd8c29ffe3eec22f8cecf5b484fe8fb6403195bda26287278727704",
+            "kind": "dxvk",
+            "dxvk": "v3.1.1",
+            "patches": [
+              "0001-shared-compute-queues.patch",
+              "0002-gmod-app-profile.patch",
+              "dxvk-linux/0001-sdl2-surface-and-gmod-profile.patch"
+            ],
+            "library": {
+              "name": "libdxvk_d3d9.so",
+              "size": 8829264,
+              "sha256": "f54af343ebbd1b6b28d639131c570b3f0de848e458c56b49bec1e16d4bd64160"
+            }
+          },
+          "url": "https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/tag/2.4.1",
+          "altUrl": "https://pan.baidu.com/s/1eUaJAUhnnnGpNSnvFojmwQ?pwd=lord"
+        }
+      }
     }
   },
-  "recommended": "2.4.0"
+  "recommended": "2.4.1"
 }
 ]==])
